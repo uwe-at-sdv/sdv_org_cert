@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Sequence
 
 from sdv.org.signer.delivery.auth import (
+	DEFAULT_ALLOWED_SIGNERS_PATH,
 	SSHSIG_NAMESPACE,
 	RequestAuthenticationError,
 	SshSignatureVerifier,
@@ -39,10 +40,16 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 	parser = argparse.ArgumentParser(
 		description="exercise signed SDV Delivery submit/sign/pickup against a local signer"
 	)
-	parser.add_argument("--socket", type=Path, required=True, help="running signer SOCK_SEQPACKET path")
+	parser.add_argument(
+		"--socket", type=Path, default=Path("/run/sdv-signer/signer.sock"),
+		help="running signer SOCK_SEQPACKET path (default: %(default)s)",
+	)
 	parser.add_argument("--public-key", type=Path, required=True, help="SSH public key to certify")
 	parser.add_argument("--signing-key", type=Path, required=True, help="private key authorized to sign requests")
-	parser.add_argument("--allowed-signers", type=Path, required=True, help="trusted SSHSIG allowed-signers file")
+	parser.add_argument(
+		"--allowed-signers", type=Path, default=DEFAULT_ALLOWED_SIGNERS_PATH,
+		help="trusted SSHSIG allowed-signers file (default: %(default)s)",
+	)
 	parser.add_argument("--ssh-keygen", type=Path, default=Path("/usr/bin/ssh-keygen"))
 	parser.add_argument("--client-key-id", required=True, help="principal in the allowed-signers file")
 	parser.add_argument("--account", default="uwe")

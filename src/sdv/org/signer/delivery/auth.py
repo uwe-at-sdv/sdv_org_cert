@@ -13,7 +13,7 @@ from sdv.org.signer.trusted_file import TrustedFileError, read_trusted_text
 
 
 SSHSIG_NAMESPACE: Final = "sdv-delivery-cert-v1"
-DEFAULT_ALLOWED_SIGNERS_PATH: Final = Path("/etc/sdv/delivery/allowed_signers")
+DEFAULT_ALLOWED_SIGNERS_PATH: Final = Path("/etc/sdv/signer/delivery/allowed_signers")
 
 
 class RequestAuthenticationError(ValueError):
