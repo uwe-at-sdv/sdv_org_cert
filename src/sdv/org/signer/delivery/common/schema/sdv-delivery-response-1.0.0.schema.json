@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-d-vis.com/schema/sdv-delivery-response-1.0.0.schema.json",
+  "title": "SDV Delivery response",
+  "oneOf": [
+    {
+      "type": "object", "additionalProperties": false,
+      "required": ["protocol", "version", "operation", "request_id", "order_id", "status"],
+      "properties": {
+        "protocol": {"const": "sdv-delivery"}, "version": {"const": "1.0.0"},
+        "operation": {"const": "submit_ssh_certificate"},
+        "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "accepted"}
+      }
+    },
+    {
+      "type": "object", "additionalProperties": false,
+      "required": ["protocol", "version", "operation", "request_id", "order_id", "status"],
+      "properties": {
+        "protocol": {"const": "sdv-delivery"}, "version": {"const": "1.0.0"},
+        "operation": {"const": "pickup_ssh_certificate"},
+        "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "processing"}
+      }
+    },
+    {
+      "type": "object", "additionalProperties": false,
+      "required": ["protocol", "version", "operation", "request_id", "order_id", "status", "certificate", "fingerprint"],
+      "properties": {
+        "protocol": {"const": "sdv-delivery"}, "version": {"const": "1.0.0"},
+        "operation": {"const": "pickup_ssh_certificate"},
+        "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "ready"},
+        "certificate": {"type": "string", "minLength": 1},
+        "fingerprint": {"type": "string", "minLength": 1}
+      }
+    },
+    {
+      "type": "object", "additionalProperties": false,
+      "required": ["protocol", "version", "operation", "request_id", "status", "error_code", "message"],
+      "properties": {
+        "protocol": {"const": "sdv-delivery"}, "version": {"const": "1.0.0"},
+        "operation": {"enum": ["submit_ssh_certificate", "pickup_ssh_certificate"]},
+        "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "error"},
+        "error_code": {"enum": ["INVALID_REQUEST", "INVALID_SIGNATURE", "REQUEST_EXPIRED", "ORDER_ID_CONFLICT", "ORDER_NOT_FOUND", "ORDER_NOT_READY", "SIGNING_FAILED"]},
+        "message": {"type": "string", "minLength": 1}
+      }
+    }
+  ]
+}

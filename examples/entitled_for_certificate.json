@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0.0",
+  "users": {
+    "uwe": {
+      "allowed_client_key_ids": [
+        "uwe_laptop_2026"
+      ],
+      "allowed_profiles": [
+        "interactive-login"
+      ],
+      "allowed_principals": [
+        "uwe"
+      ],
+      "max_validity_sec": 86400
+    },
+    "ldpk": {
+      "allowed_client_key_ids": [
+        "ldpk_laptop_2026"
+      ],
+      "allowed_profiles": [
+        "restricted-login"
+      ],
+      "allowed_principals": [
+        "ldpk"
+      ],
+      "max_validity_sec": 900
+    }
+  },
+  "profiles": {
+    "interactive-login": {
+      "certificate_extensions": {
+        "permit-X11-forwarding": true,
+        "permit-pty": true,
+        "permit-agent-forwarding": true,
+        "permit-port-forwarding": true,
+        "permit-user-rc": true
+      }
+    },
+    "restricted-login": {
+      "certificate_extensions": {
+        "permit-X11-forwarding": false,
+        "permit-pty": false,
+        "permit-agent-forwarding": false,
+        "permit-port-forwarding": false,
+        "permit-user-rc": false
+      }
+    }
+  }
+}

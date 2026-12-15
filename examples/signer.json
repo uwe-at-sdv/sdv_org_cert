@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0.0",
+  "policy_path": "/etc/sdv/signer/entitled_for_certificate.json",
+  "state_dir": "/var/lib/sdv-signer",
+  "socket_path": "/run/sdv-signer/signer.sock",
+  "socket_group": "sdv-delivery",
+  "allowed_peer_users": ["sdv-delivery"],
+  "max_packet_bytes": 65536,
+  "order_retention_sec": 86400,
+  "backend": {
+    "kind": "ssh-keygen",
+    "ssh_keygen_path": "/usr/bin/ssh-keygen",
+    "ca_key_path": "/etc/sdv/signer/ssh_user_ca"
+  }
+}

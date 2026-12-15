@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sdv-org-signer"
+description = "SDV local SSH certificate signer and delivery service"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Uwe" }]
+dynamic = ["version"]
+dependencies = ["jsonschema"]
+
+[project.optional-dependencies]
+dev = ["pytest", "mypy", "types-jsonschema"]
+
+[project.scripts]
+sdv-signer = "sdv.org.signer.signing.service:main"
+sdv-signer-install-service = "sdv.org.signer.signing.install_service:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["sdv.org.signer", "sdv.org.signer.*"]
+namespaces = true
+
+[tool.setuptools.dynamic]
+version = { file = ["VERSION"] }
+
+[tool.setuptools.package-data]
+"sdv.org.signer" = ["py.typed", "schema/*.json"]
+"sdv.org.signer.signing" = ["schema/*.json", "systemd/*.service.in"]
+"sdv.org.signer.delivery" = ["py.typed"]
+"sdv.org.signer.delivery.common" = ["schema/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests_signer", "tests_delivery"]
+addopts = "--import-mode=importlib"

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-d-vis.com/schema/sdv-signer-local-request-gen-certificate-1.0.0.schema.json",
+  "title": "SDV signer local request: generate SSH user certificate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "version", "operation", "order_id", "account", "profile", "public_key", "principal", "validity_sec"],
+  "properties": {
+    "protocol": {"const": "sdv-signer-local"},
+    "version": {"const": "1.0.0"},
+    "operation": {"const": "sign_ssh_user_certificate"},
+    "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+    "account": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "profile": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "public_key": {"type": "string", "minLength": 1},
+    "principal": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "validity_sec": {"type": "integer", "minimum": 1}
+  }
+}

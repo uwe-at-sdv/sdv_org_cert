@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-d-vis.com/schema/sdv-signer-local-response-1.0.0.schema.json",
+  "title": "SDV signer local response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version", "order_id", "status"],
+      "properties": {
+        "protocol": {"const": "sdv-signer-local"},
+        "version": {"const": "1.0.0"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "processing"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version", "order_id", "status", "certificate", "fingerprint"],
+      "properties": {
+        "protocol": {"const": "sdv-signer-local"},
+        "version": {"const": "1.0.0"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "ready"},
+        "certificate": {"type": "string", "minLength": 1},
+        "fingerprint": {"type": "string", "minLength": 1}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version", "order_id", "status", "artifact_id", "fingerprint"],
+      "properties": {
+        "protocol": {"const": "sdv-signer-local"},
+        "version": {"const": "1.0.0"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "ready"},
+        "artifact_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "fingerprint": {"type": "string", "minLength": 1}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version", "order_id", "status", "error_code", "message"],
+      "properties": {
+        "protocol": {"const": "sdv-signer-local"},
+        "version": {"const": "1.0.0"},
+        "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+        "status": {"const": "error"},
+        "error_code": {
+          "enum": [
+            "INVALID_REQUEST", "UNAUTHORIZED_PEER", "POLICY_DENIED",
+            "INVALID_PUBLIC_KEY", "ORDER_ID_CONFLICT", "ORDER_NOT_FOUND", "SIGNING_FAILED"
+          ]
+        },
+        "message": {"type": "string", "minLength": 1}
+      }
+    }
+  ]
+}

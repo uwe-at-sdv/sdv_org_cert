@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-d-vis.com/schema/sdv-delivery-request-pickup-ssh-certificate-1.0.0.schema.json",
+  "title": "SDV Delivery pickup SSH certificate request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "version", "operation", "request_id", "client_key_id", "timestamp", "order_id", "signature"],
+  "properties": {
+    "protocol": {"const": "sdv-delivery"},
+    "version": {"const": "1.0.0"},
+    "operation": {"const": "pickup_ssh_certificate"},
+    "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+    "client_key_id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "timestamp": {"type": "integer", "minimum": 0},
+    "order_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+    "signature": {"type": "string", "minLength": 1}
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-d-vis.com/schema/sdv-delivery-request-submit-ssh-certificate-1.0.0.schema.json",
+  "title": "SDV Delivery submit SSH certificate request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "version", "operation", "request_id", "client_key_id", "timestamp", "account", "profile", "public_key", "principal", "validity_sec", "signature"],
+  "properties": {
+    "protocol": {"const": "sdv-delivery"},
+    "version": {"const": "1.0.0"},
+    "operation": {"const": "submit_ssh_certificate"},
+    "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,256}$"},
+    "client_key_id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "timestamp": {"type": "integer", "minimum": 0},
+    "account": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "profile": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "public_key": {"type": "string", "minLength": 1},
+    "principal": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "validity_sec": {"type": "integer", "minimum": 1},
+    "signature": {"type": "string", "minLength": 1}
+  }
+}

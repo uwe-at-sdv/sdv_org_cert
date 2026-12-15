@@ -1,0 +1,563 @@
+# SDV signing service
+
+## systemd installation (2026-12-15)
+
+The distribution now packages a service template and the
+`sdv-signer-install-service` command. It derives the executable from its Python
+environment and directory/group settings from the existing trusted signer
+configuration. Preview is available with `--dry-run`; installation verifies
+the unit, publishes it atomically, and reloads systemd without starting/enabling
+the service. Existing different units require `--force`.
+
+The unit manages runtime/state directories, journal output, restart limits and
+a 60-second graceful shutdown using `KillMode=mixed`. All 90 tests pass, mypy
+passes for 18 source files, and the wheel contains the template and installer.
+The rendered unit passes the host's systemd 249 verifier; it reports an
+unrelated read-permission warning for netplan-ovs-cleanup.service.
+The initial automated installation attempt required an interactive sudo
+password. The user then installed and started the unit successfully and
+reported it active under systemd on 2026-12-15 at 14:39:59 CET. Autostart is
+disabled. The user also verified stop/start and restart on the host: the journal
+shows SIGTERM handling, "Signer stopped", successful systemd deactivation and
+renewed socket readiness at 14:41:37 and 14:41:43 CET. The user subsequently ran
+`tools/probe_delivery_end_to_end.py` against `/run/sdv-signer/signer.sock`:
+signed submit returned `accepted`, processing returned `ready`, and signed
+pickup returned `ready` with an SSH RSA user certificate and fingerprint.
+This verifies the Delivery-to-Signing flow under the systemd unit using the
+configured test CA. Delivery itself ran in the probe, not as a network service.
+
+## Foreground shutdown (2026-12-15)
+
+SIGTERM and SIGINT now request orderly shutdown without raising exceptions
+inside signing or database transactions. The service completes active request
+processing, then removes its socket and closes its database. Socket waits are
+interruptible through bounded polling; response writes also have a bounded
+wait. Active backend calls are allowed to return without a new signing timeout.
+Six subprocess tests cover both signals while idle, waiting for a silent client,
+and processing an order. All 81 tests pass; mypy passes for 17 source files.
+Systemd deployment remains a separate next step, including the stop timeout
+and signal delivery to backend subprocesses.
+
+## Current namespace layout (2026-12-15)
+
+The standalone distribution now owns the umbrella namespace `sdv.org.signer`:
+
+* `sdv.org.signer.delivery`: authentication, order tracking and pickup;
+  public messages and schemas live in `delivery.common`.
+* `sdv.org.signer.signing`: local service, policy, backend and artifact spool.
+* `sdv.org.signer.local_protocol`: the shared local request/response contract;
+  its schemas live in `sdv.org.signer/schema`.
+* `sdv.org.signer.errors` and `trusted_file`: shared support modules.
+
+The CLI now targets `sdv.org.signer.signing.service:main`. The old
+`sdv.org.delivery.protocol`, its two superseded schemas and its dedicated tests
+have been removed. Policy tests now use local requests; the Unix-boundary test
+rejects the current `RequestSubmitSshCertificate` public message. The entitlement
+file format remains unchanged, including the legacy `allowed_client_key_ids`
+field, which the local signer does not evaluate.
+
+Verified after reinstalling into `../venv-3.14-wtrl`: 75 tests pass outside the
+sandbox, mypy passes for all 17 source files, and `sdv-signer --help` works.
+The 15 removed test cases covered the retired protocol. Wheel construction
+also succeeds and includes all eight active schemas and the typing markers.
+The process/privilege separation and wire protocols are unchanged.
+
+The extraction notes and implementation history below describe earlier states
+and may use the former module paths.
+
+## Standalone extraction status (2026-12-15)
+
+The signer and Delivery trees have been copied into this project's `src/`
+layout, together with both test suites, examples and the three local probes.
+`obsolete/` was excluded, as was `tests_signer/test_request_handler.py`, which
+imports the obsolete handler/backend. The legacy `delivery.protocol` and its
+schemas remain because retained tests and the policy API still use them.
+The Fluffy source tree has not been changed. Earlier source paths below refer
+to the original checkout.
+
+Verification in the extraction environment:
+
+* Fresh Python 3.12 environment, editable install and pytest installed from
+  local cache; PyPI is unreachable here.
+* Initial sandbox run: 81 passed, 9 failed because this sandbox denies Unix
+  socket bind with `PermissionError: [Errno 1] Operation not permitted`.
+  The user subsequently installed the project with its development dependencies
+  in `../venv-3.14-wtrl` and confirmed all 90 tests pass outside the sandbox,
+  including the nine Unix-socket tests.
+* Project-local mypy configuration: all 18 source files pass, using the
+  existing Fluffy development environment's mypy executable. A compatible
+  mypy wheel was unavailable in the offline cache for the new environment.
+* The installed `sdv-signer --help` entrypoint works.
+* Host test-service startup and the end-to-end probe remain unverified:
+  `/etc/sdv/signer/signer-test.json` appears owned by `nobody:nogroup` here,
+  so the trusted configuration loader rejects it. Socket binding is also
+  unavailable. No host configuration or ownership was changed.
+
+Do not remove the original Fluffy implementation until the remaining host
+integration checks pass.
+
+## Objective
+
+Develop `sdv.org.signer` into a small, locally privileged signing service.
+It accepts a narrowly defined certificate order, applies an SDV-owned policy,
+and returns a signed artifact or a structured error.  The service is useful on
+its own; a later Fluffy action may be one client of it, but must not define its
+security boundary.
+
+The current `signer_server.py` and `signer_client.py` are explicitly a
+communication and `ssh-keygen` experiment.  They are not yet a safe service:
+they have no message framing, authentication or structured error responses;
+they use fixed files below `/tmp`; and policy, transport and signing are mixed
+in one module.
+
+
+## Scope and separation of responsibilities
+
+```text
+remote client -- SSH tunnel --> delivery/order service -- Unix socket --> signer
+                                                                  |
+                                                           CA / crypto device
+```
+
+* The outer delivery/order service authenticates a remote requester, handles
+  replay protection, delivery/pickup and expiry.
+* The signer is a local policy-enforcement and CA-key boundary.  It accepts
+  only authenticated local callers and never exposes the CA private key.
+* Fluffy may submit an already-authorized order to the signer.  It must never
+  receive a CA key, choose a command, or choose an output pathname.
+
+For an initial local deployment, the delivery service and the signer may run
+on the same host.  They remain separate processes and protocols.
+
+
+## Data model
+
+### Entitlement policy
+
+Replace the line-oriented
+`/etc/ssh/auth_principals/entitled_for_certificate` with the root-owned,
+regular, non-symlink file:
+
+```text
+/etc/sdv/signer/entitled_for_certificate.json
+```
+
+The policy identifies an account and defines what a certificate for that
+account may contain.  The request asks for a *profile*; it does not get to
+enable individual SSH certificate extensions by itself.  This makes a policy
+change visible in one configuration file rather than in arbitrary requests.
+
+Illustrative shape (not yet final schema):
+
+```json
+{
+  "schema_version": "1.0.0",
+  "users": {
+    "uwe": {
+      "allowed_client_key_ids": ["uwe_laptop_2026"],
+      "allowed_profiles": ["interactive-login"],
+      "allowed_principals": ["uwe"],
+      "max_validity_sec": 86400
+    }
+  },
+  "profiles": {
+    "interactive-login": {
+      "certificate_extensions": {
+        "permit-pty": true,
+        "permit-agent-forwarding": true
+      }
+    }
+  }
+}
+```
+
+Whether profiles live in this same document or in a separate global policy
+file is a deliberately open design choice.  Keeping both in one file is the
+simpler first implementation.  A profile must be selected by name, never
+constructed from request-controlled option flags.
+
+`allowed_client_key_ids` refers to authentication keys.  It is distinct from
+the public key which is to be certified: a requester may need a new key
+certified, but that new key must not prove who requested the certificate.
+
+### Signed order
+
+The public protocol ultimately needs a signed order.  A likely request body
+is:
+
+```json
+{
+  "protocol": "sdv-signer",
+  "version": "1.0.0",
+  "operation": "sign_ssh_user_certificate",
+  "request_id": "opaque-random-identifier",
+  "client_key_id": "uwe_laptop_2026",
+  "timestamp": 1797248400,
+  "account": "uwe",
+  "profile": "interactive-login",
+  "public_key": "ssh-ed25519 AAAA...",
+  "principal": "uwe",
+  "validity_sec": 3600,
+  "signature": "base64..."
+}
+```
+
+The signature covers every field except `signature`, in a versioned canonical
+representation.  The exact canonicalization is part of the protocol and must
+be specified before implementation.  Version 1 uses an ASCII-armored SSHSIG
+envelope created and verified through `ssh-keygen -Y`.  The fixed SSHSIG
+namespace is `sdv-delivery-cert-v1`; it is never request-controlled.  The
+root-owned standard OpenSSH allowed-signers file
+`/etc/sdv/delivery/allowed_signers` maps `client_key_id` to its signing public
+key.  This permits keys held in `ssh-agent` or hardware tokens without adding
+another cryptographic key format.
+
+For a pure local first step, the signer need not verify this external
+signature itself: it can authenticate its Unix-socket peer and accept an
+authorized local order from the delivery service.  The signed-order schema is
+nevertheless specified now because it is the public boundary later.
+
+
+## Local signer protocol
+
+### Transport
+
+Use a Unix-domain `SOCK_SEQPACKET` socket, for example:
+
+```text
+/run/sdv-signer/signer.sock
+```
+
+One UTF-8 JSON object is one socket packet.  Impose a small explicit maximum
+packet size (for example 64 KiB).  This avoids the current ambiguous
+`recv(1024)` stream framing.  The socket service validates `SO_PEERCRED` and
+permits only the delivery-service account/group (or an initially dedicated
+Fluffy account).
+
+Systemd socket activation is a good later deployment mechanism, but is not a
+prerequisite for the protocol or first implementation.
+
+### Request accepted by the signer
+
+The local request is deliberately smaller than the remote signed order:
+
+```json
+{
+  "protocol": "sdv-signer-local",
+  "version": "1.0.0",
+  "operation": "sign_ssh_user_certificate",
+  "order_id": "opaque-order-id",
+  "account": "uwe",
+  "profile": "interactive-login",
+  "public_key": "ssh-ed25519 AAAA...",
+  "principal": "uwe",
+  "validity_sec": 3600
+}
+```
+
+The signer returns a JSON response for every syntactically readable request:
+
+```json
+{
+  "protocol": "sdv-signer-local",
+  "version": "1.0.0",
+  "order_id": "opaque-order-id",
+  "status": "ready",
+  "artifact_id": "opaque-artifact-id",
+  "fingerprint": "SHA256:..."
+}
+```
+
+An error response has `status: "error"`, a stable machine-readable
+`error_code`, and a diagnostic message safe to log.  Candidate error codes:
+`INVALID_REQUEST`, `UNAUTHORIZED_PEER`, `POLICY_DENIED`,
+`INVALID_PUBLIC_KEY`, `ORDER_ID_CONFLICT`, and `SIGNING_FAILED`.
+
+The caller supplies neither a shell fragment nor an executable, environment,
+CA path, temporary path, artifact path, or certificate extension flags.
+`order_id` is an opaque identifier, not a filename.
+
+### Idempotency and artifacts
+
+The signer stores an order fingerprint together with its result.  Repeating
+the same `order_id` and same canonical local request returns the prior result;
+reusing an `order_id` for a different request returns `ORDER_ID_CONFLICT`.
+
+Artifacts are written only within a signer-owned fixed spool directory,
+published by write-to-temporary-file followed by `os.replace()`.  The later
+delivery service maps an artifact ID to that directory; it never receives an
+arbitrary path from a client.
+
+This gives at-least-once request transport safe retry semantics.  It does not
+claim exactly-once network delivery; a client can lose a response after the
+certificate was successfully made.
+
+
+## Delivery-service / signer-service boundary
+
+The public, remote-client-facing delivery service authenticates a client.  The
+local signer service does not repeat that cryptographic client authentication;
+instead it authenticates its direct Unix-socket peer with `SO_PEERCRED` and
+enforces its own entitlement policy independently.
+
+```text
+remote client -- signed public request --> delivery service
+                                          | validates client identity,
+                                          | replay and pickup state
+                                          v
+                                  local signer request over Unix socket
+                                          | validates local peer credentials
+                                          | and entitlement policy
+                                          v
+                                      signer / CA backend
+```
+
+The signer therefore must not receive client signatures, client authentication
+key IDs, remote timestamps or remote request IDs.  Those belong to the
+delivery service.  The delivery service creates a high-entropy `order_id` and
+uses it when calling the signer.  The signer uses that `order_id` for its own
+crash recovery and idempotency; it never treats it as a pathname.
+
+The signer still receives and validates `account`, `profile`, `public_key`,
+`principal` and `validity_sec`.  Its local entitlement policy remains a second
+independent limit on what the delivery service can ask it to produce.
+
+
+## Boundary-refactoring sequence
+
+1. [x] **Local protocol.**  Add versioned local request and response types plus
+   schemas.  A local signing request contains `order_id`, `account`,
+   `profile`, `public_key`, `principal` and `validity_sec`; it deliberately
+   contains no client signature or client key ID.  Add a signer-local policy
+   authorization function which does not require `client_key_id`.
+2. [x] **Signer-local persistence.**  Change `SignerOrderStore` to use the
+   delivery-generated `order_id` as its retry key and fingerprint the local
+   request.  Remove `client_key_id` and `request_id` from signer-state rows.
+   Preserve artifact reservation and startup recovery.
+3. [x] **Local orchestration.**  Add a signer-local handler which performs:
+   local request parsing -> local policy -> order-store decision -> backend ->
+   spool -> terminal local response.  Define the local response for an
+   already-processing order explicitly rather than blocking indefinitely.
+4. [x] **Unix transport migration.**  Make `UnixSignerServer` dispatch only to
+   the signer-local handler after its peer-credential check.  Its existing
+   tests must prove that remote-client fields cannot enter this boundary.
+5. [x] **Archive the mixed prototype.**  The public `RequestGenCertificate`
+   protocol, schemas and old handler now live under `sdv.org.delivery`; the
+   direct public handler and scratch Unix-socket programs are explicitly
+   archived below `obsolete`.  They are retained for the moment, but the
+   signer runtime has no public-protocol dependency.
+6. [~] **Service configuration and entrypoint.**  The schema, trusted loader
+   and `sdv-signer` foreground entrypoint now compose policy, state, spool,
+   local transport and a fixed `ssh-keygen` backend.  The configuration names
+   both an allowed peer-user set and a socket group: the service can run as
+   root for CA access while the socket remains `root:<socket_group>` mode
+   `0660`.  The CA key must be an absolute, root-owned private regular file,
+   without symlink or hardlink.  A deliberately separate test instance (test
+   CA, state and socket) and an end-to-end local order are now verified.  The
+   Delivery-side `LocalSignerClient` is a narrow adapter for this socket; it
+   accepts only an already-authorized order and validates each local response.
+   Still pending is a systemd unit/socket deployment.  The backend section
+   contains only an absolute `ssh-keygen` path and CA-key reference.
+
+
+## Schemas
+
+Create versioned JSON schemas.  Public delivery schemas belong to
+`sdv.org.delivery`; signer-local schemas remain with `sdv.org.signer` (the
+exact package-data mechanism is an implementation detail):
+
+1. `sdv-signer-entitled-for-certificate-1.0.0.schema.json`
+2. `sdv-signer-request-gen-certificate-1.0.0.schema.json`
+3. `sdv-signer-response-1.0.0.schema.json`
+
+The response schema models both success and error responses, preferably using
+`oneOf` with a discriminator-like `status` field.  Schemas validate document
+shape; code additionally validates public-key syntax, semantic policy rules,
+and all filesystem/security properties.
+
+
+## Implementation sequence
+
+1. [x] **Protocol/data boundaries.**  Introduce typed request and response
+   data classes, stable error-code enum, JSON parsing and serialization.  No
+   real signing yet.
+2. [x] **Schemas and validation.**  Write the three schemas and unit tests
+   with valid and invalid examples.  Define the canonical signed
+   representation in a small separate protocol module.
+3. [x] **Policy loader.**  Implement the hardened read-only policy loader for
+   `entitled_for_certificate.json`, then test account/profile/principal/
+   duration/extension decisions independently of sockets and signing.
+4. [x] **Request-handling pipeline.**  Parse a request, require an injected
+   signature-verification decision, apply policy, call an injected signing
+   backend, and turn expected failures into structured responses.  The
+   currently injected verifier/backend are deliberately test doubles; this
+   step does not claim cryptographic authentication or real signing.
+5. [x] **Unix service transport.**  Implement a standalone `SOCK_SEQPACKET`
+   transport with peer-credential authorization, packet limits and always-
+   structured responses.  Integration tests use a temporary socket directory.
+   The original `/tmp/mein_unix.sock` spike remains temporarily as a separate
+   learning artifact and is not yet the service entry point.
+6. [x] **Order persistence and spool foundation.**  Use SQLite for the
+   short-lived order state, add request fingerprinting and idempotent retry
+   decisions, reserve a server-generated artifact ID before signing, and
+   atomically publish artifacts in a private spool.  Startup recovery turns a
+   published-but-uncommitted artifact into `ready` and a missing interrupted
+   artifact into a persistent failure.  The old fixed `/tmp/key.pub` and
+   `/tmp/key-cert.pub` spike remains until the production backend replaces it.
+7. [x] **Signer adapter.**  Keep `sign_ssh_key()` behind a narrow interface.
+   A constrained `ssh-keygen` adapter uses an absolute binary/CA path, a
+   private temporary work directory, policy-selected extensions only, and the
+   pre-reserved spool artifact ID.  A crypto-device/encrypted-volume adapter
+   can later replace it without changing protocol or policy.
+   * [x] A local integration test creates a temporary CA and user key, signs a
+     restricted certificate with `-O clear`, and inspects it with
+     `ssh-keygen -L`.  It documents that only explicitly selected extensions
+     survive `clear`.
+   * [x] The production adapter owns a private work directory and spool.
+     Certificates are created in a per-request temporary directory and then
+     published as signer-generated artifacts through atomic hard-link
+     publication; callers receive only the opaque artifact ID and digest.
+8. [~] **Remote authentication and delivery.**  Specify client signatures,
+   key registry, replay prevention and pickup authorization.  This is the
+   point at which the outer SSH-tunnel-facing service becomes useful.
+   * [x] `DeliveryOrderStore` persists a verified public request under the
+     retry identity `(client_key_id, request_id)`, generates the server-side
+     `order_id`, and records `accepted → signing → ready|failed` state.  A
+     repeated `signing` dispatch is allowed deliberately: signer-side order
+     idempotency makes it safe after a Delivery-Service crash.
+   * [x] `DeliveryService` bridges that store to `LocalSignerClient`.  It
+     submits only stored, already-authorized fields and leaves transport
+     failures retryable rather than recording a false terminal failure.
+   * [ ] Authenticate public client signatures, enforce timestamp/replay rules
+     before calling `accept_verified_request()`, and expose submit/status/
+     pickup operations through a dedicated request/response listener.
+     * [x] `SshSignatureVerifier` verifies the canonical public request using
+       the fixed SSHSIG namespace and a trusted allowed-signers registry.
+       `DeliveryService.submit_request()` verifies a signature first; it
+       enforces the timestamp window only for new requests, while an identical
+       signed request remains a safe retry after that window.
+       Active Delivery code uses `RequestSubmitSshCertificate` from
+       `sdv.org.delivery.common`; the earlier `sdv-signer` message remains
+       only with the archived direct-handler experiment.
+     * [x] Define the public submit/status/pickup response messages before the
+       TCP listener is implemented.  In particular, submit must return the
+       Delivery-generated `order_id`, and pickup must carry its own signed,
+       timestamp-bound authorization context.  Pickup is read-only, so a
+       duplicate request cannot create another order or certificate.  They now live in
+       `sdv.org.delivery.common.messages`, together with the versioned public
+       request schemas.
+   * [ ] Add a signer-local artifact-fetch operation.  Delivery must retrieve
+     a ready certificate through the signer boundary, never by reading the
+     signer-owned spool directory directly.
+     1. [x] Extend the local signer protocol with `fetch_certificate(order_id)`;
+        return `processing`, a certificate-text/fingerprint pair, or a stable
+        local error without exposing an artifact path.  The signer service
+        reads its own private artifact spool only through the injected spool
+        reader; delivery receives certificate content, never a path.
+     2. [x] Add `LocalSignerClient.fetch_certificate()` and a Delivery pickup
+        method which verifies `RequestPickupSshCertificate`, confirms that its
+        `client_key_id` owns the stored order, then maps the local result to
+        the public pickup response.  Unknown or foreign orders deliberately
+        produce the same public `ORDER_NOT_FOUND` response.
+9. **Fluffy integration, separately.**  Add a constrained action only after
+   the local service is tested.  The action submits an order and receives an
+   opaque result; it does not implement signing, authorization policy or
+   artifact-path handling.
+
+
+## Security invariants
+
+* The CA private key is readable only by the signer (or an even narrower key
+  backend), never by Fluffy or an unprivileged delivery service.
+* A remote public key used to authenticate an order is distinct from the key
+  being certified.
+* Policy grants capability by account/profile, not request-provided SSH
+  options.
+* Every identifier crossing a trust boundary is validated; opaque IDs are not
+  interpreted as paths.
+* Local caller authorization uses Unix peer credentials, not merely the fact
+  that a process can reach the socket pathname.
+* Request retries are idempotent and do not silently mint a different
+  certificate.
+
+
+## Project boundary
+
+Develop under `server/src/sdv/org/signer` for now.  Keep it free of imports
+from Fluffy, so it can later move into an SDV-internal repository/package
+without an architectural split.  Its intended namespace remains `sdv.org`.
+
+
+## Extraction into the standalone SDV signer/delivery project
+
+Before implementing the network-facing Delivery listener or any Fluffy plugin,
+extract the current `sdv.org` implementation into its own private repository.
+The immediate goal is one installable Python distribution containing both
+`sdv.org.signer` and `sdv.org.delivery`; splitting those distributions further
+is deliberately deferred.  This keeps the signer-local protocol and the
+Delivery-to-Signer adapter versioned and tested together.
+
+### Scope to move
+
+* `server/src/sdv/org/signer/`
+* `server/src/sdv/org/delivery/`, including `common/messages.py` and all active
+  schemas
+* `server/tests_signer/` and `server/tests_delivery/`
+* the diagnostic programs `tools/probe_signer_local.py`, \
+  `tools/probe_delivery_local_signer.py`, and \
+  `tools/probe_delivery_end_to_end.py`
+* this plan, the signer and Delivery examples, plus a new project-local
+  `README.md`, `VERSION`, `CHANGELOG.md`, `pyproject.toml`, and `mypy.ini`
+
+The historical `obsolete/` modules and superseded `sdv-signer-*` delivery
+schemas should not be copied as active package content.  Preserve them in the
+Fluffy history or move them to an explicitly named archival directory only if
+they remain useful for learning.
+
+### Initial packaging shape
+
+* Distribution name: choose a project-specific name such as
+  `sdv-org-signer`; import namespaces remain `sdv.org.signer` and
+  `sdv.org.delivery`.
+* Use a conventional `src/` layout with namespace-package discovery for
+  `sdv.*` and package data for both schema directories and `py.typed` files.
+* Runtime dependency: `jsonschema`.  The standard library provides SQLite,
+  Unix sockets and `subprocess`; `ssh-keygen` remains an external runtime
+  prerequisite.
+* Development dependencies: at least `pytest` and `mypy`.
+* Install the existing `sdv-signer = sdv.org.signer.service:main` entry point.
+  The Delivery listener has not been implemented yet and therefore receives
+  no entry point in this extraction.
+
+### Required verification after the move
+
+1. Create a fresh virtual environment and install the new repository in
+   editable mode.
+2. Run `pytest` for both signer and Delivery test trees, including their
+   Unix-socket tests.
+3. Run mypy using the new project-local configuration.
+4. Start the existing test signer with `/etc/sdv/signer/signer-test.json`.
+5. Run `probe_delivery_end_to_end.py`; it must demonstrate signed submit,
+   local signing and signed pickup of the certificate.
+6. Only after these checks pass, remove `sdv.org.*` from Fluffy's
+   `pyproject.toml`, source tree and test configuration.
+
+### Handover note for the Codex client in the new repository
+
+The extracted project is intentionally independent of Fluffy.  Do not add a
+Fluffy dependency and do not implement a public TCP/TLS listener yet.  The
+current, tested public API consists of:
+
+* `RequestSubmitSshCertificate` and `RequestPickupSshCertificate` in
+  `sdv.org.signer.delivery.common.messages`;
+* `DeliveryService.submit_request()`, `process_order()` and
+  `pickup_request()`;
+* `LocalSignerClient.submit()` and `fetch_certificate()`;
+* the local signer service entry point `sdv-signer`.
+
+The public transport remains deliberately open: the immediate integration
+target is a localhost listener reached through an SSH tunnel.  A later TLS
+listener must be a transport adapter over the same Delivery service, not a
+second implementation of SSHSIG authentication, order ownership or signer
+policy.  `allowed_signers` belongs to Delivery authentication; the signer's
+`entitled_for_certificate.json` is the separate certificate-policy boundary.
