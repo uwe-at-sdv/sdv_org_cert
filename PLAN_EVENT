@@ -1,0 +1,137 @@
+# PLAN_EVENT — SSH-Zertifikats-Delivery in Fluffy
+
+Stand 2026-12-18; Entwurf. Gemeinsame Vorgaben: PLAN_FLUFFY_EVENT_ACTION_PAIR.
+Beschlossen: Fluffy-Conditions als zusaetzliche administrative Sperre fuer Requests.
+Arbeitsvorschlag: Sperre bei der Annahme neuer Auftraege; siehe Gesamtplan.
+
+## Verantwortung und Ort
+
+Fluffy-Plugin `server/src/sdv/sec/fluffy/plugins/event_ssh_certificate_delivery.py`,
+abgeleitet von `event_tcp_base`; Registry entsprechend `event_tcp_registry_base`.
+Importiert die Delivery-Bibliothek aus `sdv.org.signer.delivery`. Signer-Code
+importiert keine Fluffy-Module. Installation als ausdrueckliche optionale
+Fluffy-Abhaengigkeit; fehlendes Paket erzeugt beim Laden des Plugins eine klare
+Konfigurationsmeldung.
+
+Eventinstanz und zugehoerige Action nutzen eine benannte Delivery-Runtime.
+Diese wird beim Start nach validierter Konfiguration erzeugt und beim Stoppen
+geordnet beendet. Eine zweite Runtime fuer dieselbe Datenbank wird verhindert
+(Prozess-Lock plus Pruefung innerhalb Fluffys Registry).
+
+Eventvariablen (Vorschlag): `delivery_config` als statischer absoluter Pfad;
+`bind_address`, `port`, Lese-/Schreibfristen und Paketlimit. Keine zur Laufzeit
+vom Request steuerbaren Konfigurationspfade. Loopback-Bindung ist fuer v1 Pflicht.
+Port wird explizit konfiguriert; noch keinen vermeintlich reservierten Port waehlen.
+
+## Notwendige kleine Erweiterung der TCP-Basis
+
+Neu: `async handle_packet(header, host, family, port, data) -> bytes | None`.
+Der Default ruft das bisherige synchrone `fire()` auf. Der Connection-Handler
+awaitet diesen Hook; bestehende Plugins behalten ihr Verhalten.
+
+Das neue Plugin wartet darin auf den Delivery-Worker. Es verschiebt nicht
+`_fire_with_flow()` in einen fremden Thread: Event-Payload-Erzeugung und
+Fluffy-Dispatch erfolgen danach wieder im Event-Loop. BLOCKIERENDE SSHSIG-,
+SQLite- und Signer-Aufrufe bleiben vollstaendig ausserhalb des Event-Loops.
+
+LINE_BASED wird fuer dieses Plugin fest vorgegeben. Geprueft werden auch
+Antwortlaenge, maximale aktive Verbindungen und End-to-End-Bearbeitungsfrist.
+Der TCP-Lebenszyklus muss aktive Connection-Tasks registrieren und beim Stop
+beenden/drainen; nur den Listener zu schliessen reicht nicht. Keine asynchronen
+Tasks nach geschlossenem Delivery-Store weiterlaufen lassen.
+
+## Submit-Ablauf
+
+1. Begrenztes Framing und streng validierte JSON-/Protokollnachricht.
+2. Worker: Signatur, Client/Account-Policy und Zeit-/Retry-Regeln pruefen.
+3. Identisches bereits ACCEPTED/terminal verarbeitetes EXISTING: gespeicherte
+   Annahme-ID liefern, kein neuer Signierauftrag. CONFLICT: ORDER_ID_CONFLICT.
+   Bereits REJECTED: REQUEST_BLOCKED. Ein neuer Versuch braucht eine neue ID.
+4. Neuen Auftrag als pending_admission vorbereiten, mit begrenzter Frist und
+   eindeutiger Admission-Attempt-ID. Noch keine accepted-Antwort.
+5. Event-Snapshot erstellen und den normalen Condition-Pfad genau einmal
+   auswerten lassen. False: Ablehnung persistieren und REQUEST_BLOCKED antworten.
+   Fehler: fail closed, INTERNAL_ERROR ohne interne Details.
+6. True: die verbundene Action darf genau diesen Annahmeversuch freigeben.
+   Der Adapter wartet asynchron auf den atomaren Freigabe-/ACCEPTED-Commit der
+   Runtime. Keine Auswertung durch zwei unabhaengige Condition-Aufrufe.
+7. Erst jetzt ResponseSubmitAccepted senden. Zertifikatserstellung erfolgt
+   weiter asynchron; Pickup liefert processing oder das fertige Zertifikat.
+
+Notwendige Fluffy-Erweiterung neben dem Async-TCP-Hook: explizites Ergebnis der
+Condition-/Event-Auswertung (z.B. BLOCKED, DISPATCHED, ERROR), durchgereicht bis
+zum Adapter. DISPATCHED allein ist noch kein dauerhafter Annahmebeleg. Der
+Adapter beobachtet das Runtime-Ergebnis anhand der Attempt-ID mit Frist; keine
+Socket- oder Future-Objekte in Eventvariablen. Auch fehlender Action-Dispatch
+nach positiver Condition darf nicht zu accepted oder ewigem Warten fuehren.
+
+Kein Event bei ungueltiger Signatur, fehlender Account-Berechtigung, Konflikt
+oder nur lesendem Pickup. Ein abgelehnter Auftrag wird bei spaeterem Oeffnen
+der Zeitcondition nicht automatisch erneut ausgeloest. Die Wiederaufnahme
+nach Crash verarbeitet nur dauerhaft angenommene Auftraege automatisch.
+
+## Event-Payload
+
+Immutable FlowScope mit:
+
+* `out_order_id`: serverseitige ID des vorbereiteten Auftrags.
+* `out_admission_attempt_id`: serverseitige ID dieses begrenzten Freigabeversuchs.
+* `out_client_key_id`, `out_account`, `out_profile`, `out_principal`:
+  gepruefte Metadaten fuer Beobachtung und Conditions.
+* `out_validity_sec`: angeforderte, autorisierte Laufzeit.
+* Optionale technische Metadaten `out_request_id`, `out_host_src` usw.
+
+Keine CA-Pfade, privaten Schluessel, Socket-Objekte, DB-Connections oder
+veraenderlichen Request-Objekte im Flow. Die Action liest die Auftragsdaten
+wieder aus dem Store, nicht aus frei veraenderbaren Eventvariablen.
+
+Fremde Payloads bleiben in Fluffys Trust-System UNTRUSTED, auch wenn sie
+signiert sind. Authentifizierung hebt sie nicht auf CONFIG_TRUSTED. Die Runtime-
+Referenz stammt aus statisch gelinkter Konfiguration und gehoert nicht zur
+vom Client gelieferten Payload. `setvar` darf keine autorisierungsrelevanten
+Felder dieses Verarbeitungspfads ueberschreiben; beim Linken ablehnen.
+
+## Pickup-Ablauf
+
+1. Typ, Signatur und Zeitfenster pruefen.
+2. Besitzer ist die Client-ID im gespeicherten Auftrag; unbekannte und fremde
+   Auftraege ergeben identisch ORDER_NOT_FOUND.
+3. Unfertig: processing. Fertig: ueber LocalSignerClient.fetch_certificate()
+   abholen. Terminal gescheitert/abgelaufen: entsprechender oeffentlicher Fehler.
+4. Fertiges Zertifikat in der Antwort zurueckgeben, kein direkter Spool-Zugriff.
+
+Pickup feuert kein neues Signier-Event und mintet kein Zertifikat. Replays sind
+innerhalb ihres Zeitfensters harmlose Lesezugriffe. Vorherige Abholung blockiert
+keine Wiederholung. Auch bei Pickup aktuelle Client-Sperren beachten. Die Event-Zeitcondition gilt
+im Arbeitsvorschlag nur fuer neue Annahmen; Abholung eines schon angenommenen
+Auftrags bleibt moeglich. Eine zusaetzliche Pickup-Sperre ist noch zu entscheiden.
+
+## Fehler, Betrieb und Tests
+
+Authfehler werden ohne Details ueber existierende Accounts/Schluessel gemeldet.
+Interne Fehler nur serverseitig loggen; keine Schluessel oder Vollrequests.
+Logfelder: operation, request_id/order_id nach Validierung, Ergebnis, Dauer.
+Rate-/Kapazitaetsgrenzen greifen vor SSHSIG; eine Begrenzung allein nach IP ist
+hinter einem SSH-Tunnel ungeeignet.
+
+Abnahme:
+
+* Event-Loop bleibt bei langsamer SSHSIG-Pruefung/Signing reaktionsfaehig.
+* Zwei parallele Clients koennen niemals Payload oder Antwort vertauschen.
+* Gefaelschte Signatur und gueltiger Client fuer fremden Account: kein Event,
+  kein DB-Auftrag, kein Signing-Aufruf.
+* TCP-Fragmentierung, EOF, zu lange Zeile/Antwort, doppelte Keys, unbekannte
+  Version/Operation und stille Clients haben begrenztes Verhalten.
+* Commit vor verlorener Antwort; Retry liefert dieselbe ID.
+* False-Condition oder administrativer Sperrschalter: REQUEST_BLOCKED, kein
+  accepted, kein Signing; Oeffnen des Zeitfensters startet keinen alten Request.
+* Zeitgrenzen, Zeitzone/Sommerzeit und manipulierte Client-Zeitstempel pruefen.
+* Condition wirft Fehler: keine Freigabe. Einmalige Auswertung pro Versuch.
+* Neustart vor Freigabe: kein automatisches Signing; nach Freigabe: Recovery.
+* Verlorenes accepted bei spaeter geschlossener Condition: dieselbe ID und
+  dasselbe Ergebnis, kein neuer Auftrag. Veraltete Attempt-ID wird abgewiesen.
+* Ausschliesslich direkter, gueltiger Action-Link; Conditions sind erlaubt,
+  Cooldown/Delay, inkompatible Operatoren und Payload-Manipulation nicht.
+* Dry-run: kein aktiver Listener oder Recovery-Dispatcher, keine neue DB,
+  keine Signer-Aufrufe. Nur Konfigurations-/Linkpruefung und Ablaufbeschreibung.
+* Registry-Shutdown schliesst Listener, Connections, Worker und DB geordnet.

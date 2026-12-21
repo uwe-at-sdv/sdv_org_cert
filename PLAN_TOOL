@@ -1,0 +1,128 @@
+# PLAN_TOOL — sdv_gen_certificate
+
+Stand 2026-12-18; Entwurf. Gemeinsame Vorgaben: PLAN_FLUFFY_EVENT_ACTION_PAIR.
+
+## Zweck und Paket
+
+Installierbarer Client im Paket `sdv-org-signer`, Vorschlag
+`sdv.org.signer.delivery.client` plus CLI-Modul. Keine Fluffy-Abhaengigkeit.
+Das vorhandene probe_delivery_end_to_end.py ist Vorbild fuer SSHSIG und
+Nachrichten, aber nicht der Netzwerkclient: Es betreibt Delivery selbst,
+liest allowed_signers und benutzt temporaere Delivery-State-Daten.
+Der neue Client liest keine serverseitige Registry und fuehrt DeliveryService
+nicht lokal aus.
+
+## CLI-Vorschlag
+
+    sdv_gen_certificate --host 127.0.0.1 --port PORT \
+      --signing-key ~/.ssh/id_ed25519_sk \
+      --public-key ~/.ssh/id_rsa.pub \
+      --client-key-id uwe_laptop \
+      --account uwe --principal uwe --profile interactive-login
+
+`--signing-key` konsistent zum Probe-Tool; optional `--signer-key` nur als
+Alias zum urspruenglichen Entwurf. Pfad zum normalen privaten Schluessel,
+FIDO-Key-Handle oder zu einem Public Key mit passendem Agent-Key.
+Der Schluessel wird ausschliesslich lokal ueber ssh-keygen -Y sign benutzt.
+
+`--public-key` bezeichnet den zu zertifizierenden Schluessel. Dessen private
+Haelfte wird nicht gelesen oder gesendet. Weitere Optionen: `--validity-sec`
+(Vorschlag 3600), `--output`, `--timeout` (Gesamtfrist, Vorschlag 120 s),
+`--poll-interval` (Vorschlag 1 s), `--force`, `--ssh-keygen`.
+Keine Defaults auf den Entwickler-Account uwe; account/principal explizit,
+profile kann interactive-login vorbelegen. Host-Default 127.0.0.1, Port Pflicht.
+
+Der SSH-Tunnel ist fuer v1 extern aufgebaut. `--host` benennt dessen lokalen
+Endpunkt; das Tool stellt selbst keinen SSH-Tunnel her. Es darf dadurch nicht
+als bereits abgesicherter direkter Fernzugriff dokumentiert werden. V1 begrenzt
+Ziele auf Loopback. Automatisches Tunnel-Management oder TLS ist ein Folgeprojekt.
+
+## Ablauf
+
+1. Parameter, Ausgabeziel und Public-Key-Datei pruefen. Request-ID und Zeitstempel
+   erzeugen, kanonischen Submit signieren. Die Frist muss menschliche PIN-/Touch-
+   Eingabe beruecksichtigen: Vorschlag Server-Zeitfenster 120 s statt derzeit 30 s.
+   Zeitstempel bleibt Bestandteil der signierten Daten und wird danach nicht
+   still aktualisiert.
+2. Eine neue TCP-Verbindung, begrenzte JSON-Zeile senden, Antwort lesen, schliessen.
+3. accepted: request_id, operation, protocol/version und order_id strikt pruefen.
+   REQUEST_BLOCKED: klare Meldung, dass der Server aktuell keine neuen
+   Auftraege annimmt; nicht automatisch bis zur naechsten Oeffnungszeit
+   neu einreichen. Ein bewusster neuer Versuch erzeugt eine neue Request-ID.
+4. Separaten Pickup signieren und pollen. processing: begrenzt warten; ready:
+   Zertifikat und Fingerprint pruefen. Terminalfehler oder Gesamtfrist: Abbruch.
+5. Zertifikat am Ausgabeziel atomar veroeffentlichen; Erfolg mit Pfad melden.
+
+Response-Parser und Transportcodec gehoeren in delivery.common bzw. ein
+Fluffy-unabhaengiges Clientmodul. Exakte Typen, unbekannte/fehlende Felder,
+zu grosse Frames, falsche Korrelations-IDs und unerwartete Statuswerte ablehnen.
+Keine pickle-Nachrichten und kein Shell-Aufruf aus Request-Daten.
+
+## Retry, FIDO und Wiederaufnahme
+
+Bei verlorenem Submit-Reply exakt denselben signierten Submit erneut senden,
+inklusive request_id, timestamp und Signatur. Keine neue ID wegen eines
+Netzwerkfehlers. Idempotente Registrierung kann nach dem Zeitfenster weiterhin
+erfolgen, wenn der Server den identischen Auftrag schon kennt.
+
+Ein Pickup darf innerhalb seines Zeitfensters unveraendert wiederverwendet
+werden. Damit braucht ein langsamer Auftrag nicht bei jedem Poll eine neue
+YubiKey-Beruehrung. Nach Ablauf muss ein neuer Pickup signiert werden; jede
+Neusignatur kann Touch/PIN verlangen. Client und Server brauchen abgestimmte
+Zeitfenster. Erneuern bei REQUEST_EXPIRED; Uhrabweichung klar melden statt
+endlos neue Requests zu erzeugen. Das Tool erhaelt Terminal und SSH_AUTH_SOCK.
+
+OFFENE UX-ENTSCHEIDUNG: Reicht v1 mit erneuter Touch-Anforderung nach Ablauf,
+oder soll der Server einen signierten Pickup per Long-Poll fuer begrenzte Zeit
+halten? Long-Poll ist eine Protokoll-/Listenererweiterung und nicht vorausgesetzt.
+
+Vorschlag zur Wiederaufnahme: optional `--request-state FILE` und `--resume FILE`.
+State atomar mit Modus 0600 vor dem ersten Senden schreiben; enthaelt signierten
+Submit, Serverendpunkt, Zielpfad und spaeter order_id, keinen privaten Schluessel.
+Bei Resume keine signierten Felder veraendern. Eine order_id allein genuegt nicht
+fuer authentifizierte Abholung. State-Datei vertraulich behandeln, da der
+signierte Auftrag innerhalb des Zeitfensters wieder eingereicht werden kann.
+Falls Resume aus v1 entfaellt, diese Grenze ausdruecklich dokumentieren: Nach
+Prozessabbruch ist manuelle Wiederaufnahme ohne gespeicherten Auftrag schwierig.
+
+## Zertifikatsdatei und Verifikation
+
+Default: `id_rsa.pub -> id_rsa-cert.pub`; ohne Endung `.pub` wird `-cert.pub`
+angehaengt. Explizites `--output` gewinnt. Kein Serverfeld bestimmt lokale Pfade.
+
+Vor dem Schreiben:
+
+* Antwort gehoert zur erwarteten order_id/request_id und Pickup-Operation.
+* `fingerprint` nach vorhandenem Vertrag pruefen: SHA256-HEXDIGEST des exakten
+  Zertifikatstextes inklusive Newline. Das ist derzeit kein OpenSSH-Public-Key-
+  Fingerprint und darf nicht als unabhaengiger Authentizitaetsbeweis gelten.
+* Syntax als OpenSSH-User-Zertifikat sowie eingebetteten Public Key, Principal
+  und Gueltigkeitsintervall gegen den Auftrag pruefen. Eine reine
+  `ssh-keygen -L`-Anzeige ist noch keine kryptographische CA-Pruefung.
+
+OFFENE IMPLEMENTIERUNGSENTSCHEIDUNG: Fuer diese Inhaltspruefung einen kleinen
+getesteten Parser oder eine geeignete Bibliothek waehlen. Falls zusaetzlich
+CA-Pinning gewuenscht ist, `--trusted-ca` und echte Signaturpruefung spezifizieren.
+V1 stuetzt die Antwortauthentizitaet auf den authentifizierten SSH-Tunnel.
+Keine selbst entworfene Kryptographie und kein Ersetzen der Signaturpruefung
+nur durch einen vom gleichen Server gelieferten Hash.
+
+Vorhandene Datei ohne `--force` erhalten. Symlink-Ziel auch mit --force
+ablehnen. Temp-Datei im Zielverzeichnis, Modus 0600, flush/fsync; ohne --force
+atomare No-Clobber-Veroeffentlichung, mit --force atomarer Ersatz. Bei Fehlern
+bleibt das vorige Zertifikat erhalten; keine teilweise geschriebene Zieldatei.
+
+## Abnahme
+
+* Reale SSHSIG-Authentifizierung und ein anderer zu zertifizierender Schluessel.
+* YubiKey/Agent separat manuell pruefen, ohne Hardwarepflicht fuer CI.
+* REQUEST_BLOCKED wird als Ablehnung beendet, ohne automatischen neuen Submit.
+* processing mehrfach, danach ready: nur eine Submit-Signatur und ein Pickup
+  pro Zeitfenster, keine neue Zertifikatsbestellung durch Retries.
+* Verlorene Submit-/Pickup-Antworten, fragmentierte Frames, falsche IDs,
+  uebergrosse Antwort, Signer nicht erreichbar, abgelaufener Auftrag.
+* Keine Ueberschreibung ohne Zustimmung, Entfernen temporaerer
+  Ausgaben bei Fehlern, kein Schreiben bei falschem Public Key/Principal.
+* Exitstatus 0 nur nach erfolgreichem Schreiben; Fehler auf stderr, kein
+  privater Schluessel in Logs/Netzwerk/State.
+* Integration ueber SSH-Tunnel zu Fluffy, separatem systemd-Signer und Test-CA.

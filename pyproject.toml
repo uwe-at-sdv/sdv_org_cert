@@ -3,8 +3,8 @@ requires = ["setuptools>=67", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sdv-org-signer"
-description = "SDV local SSH certificate signer and delivery service"
+name = "sdv-org-cert"
+description = "SDV SSH certificate client and server"
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Uwe" }]
@@ -15,22 +15,22 @@ dependencies = ["jsonschema"]
 dev = ["pytest", "mypy", "types-jsonschema"]
 
 [project.scripts]
-sdv-signer = "sdv.org.signer.signing.service:main"
-sdv-signer-install-service = "sdv.org.signer.signing.install_service:main"
+sdv_org_cert_server = "sdv.org.cert.server.main:main"
+sdv_org_cert_tool = "sdv.org.cert.client.cert_client:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["sdv.org.signer", "sdv.org.signer.*"]
+include = ["sdv.org.cert", "sdv.org.cert.*"]
 namespaces = true
 
 [tool.setuptools.dynamic]
 version = { file = ["VERSION"] }
 
 [tool.setuptools.package-data]
-"sdv.org.signer" = ["py.typed", "schema/*.json"]
-"sdv.org.signer.signing" = ["schema/*.json", "systemd/*.service.in"]
-"sdv.org.signer.delivery" = ["py.typed"]
-"sdv.org.signer.delivery.common" = ["schema/*.json"]
+#"sdv.org.signer" = ["py.typed", "schema/*.json"]
+#"sdv.org.signer.signing" = ["schema/*.json", "systemd/*.service.in"]
+#"sdv.org.signer.delivery" = ["py.typed"]
+#"sdv.org.signer.delivery.common" = ["schema/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests_signer", "tests_delivery"]

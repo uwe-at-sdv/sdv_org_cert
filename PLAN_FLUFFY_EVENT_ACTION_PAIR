@@ -1,0 +1,273 @@
+# Fluffy-Anbindung des SDV-Zertifikatsdienstes
+
+Stand: 2026-12-18. Entwurf zur gemeinsamen Entscheidung, noch keine
+Implementierungsfreigabe. Die Detailplaene stehen in PLAN_EVENT, PLAN_ACTION
+und PLAN_TOOL. Gemeinsame Entscheidungen in diesem Dokument gelten fuer alle drei.
+
+## Ziel und vorgeschlagene Aufteilung
+
+Ein Client reicht einen signierten Zertifikatsauftrag ein und holt das Ergebnis
+mit einer separat signierten Anfrage ab. Fluffy und Signing laufen auf demselben
+Host. Delivery wird fuer diese Variante als Bibliothek in Fluffy eingebettet;
+es gibt dabei keinen zusaetzlichen Delivery-Daemon.
+
+    Client -- SSH-Tunnel/TCP --> Fluffy-Event + Delivery-Runtime
+                                         | Conditions + vorbereiteter Auftrag
+                                         v
+                                    Fluffy-Action
+                                         | Auftrag zur Verarbeitung freigeben
+                                         v
+                                  Delivery-Worker
+                                         | Unix-Socket, SO_PEERCRED
+                                         v
+                              separater Signing-Dienst / CA
+
+Die Namen unten sind Vorschlaege:
+
+* Event: `event_ssh_certificate_delivery` / Plugin `ssh_certificate_delivery`.
+* Action: `action_process_ssh_certificate` / Plugin `process_ssh_certificate`.
+* Clientkommando: `sdv_gen_certificate`, installiert durch `sdv-org-signer`.
+
+Die Action erzeugt kein Zertifikat selbst. Sie veranlasst die Verarbeitung eines
+bereits authentifizierten, autorisierten und gespeicherten Delivery-Auftrags.
+Der Signing-Dienst bleibt allein fuer CA-Zugriff, Zertifikatspolicy und Spool
+zustaendig. `allowed_signers` wird auf dem Delivery-Host gelesen; ein entfernter
+Client kennt diese Datei nicht.
+
+## Was der vorhandene Code erlaubt und was noch fehlt
+
+Gelesene Quellen:
+
+* Fluffy: `server/src/sdv/sec/fluffy/event_tcp_base.py`, `event_base.py`,
+  `context.py`, `action_base.py`, `plugins/event_tcp_forward.py`.
+* Hier: `src/sdv/org/signer/delivery/{service,auth,order_store,local_signer_client}.py`
+  und `delivery/common/messages.py`.
+
+1. Die TCP-Basis existiert und bietet Paketbegrenzung, Lese-/Schreib-Timeouts,
+   eine Anfrage/Antwort pro Verbindung und mehrere Framing-Modi. Ihr Hook
+   `fire()` ist synchron und laeuft im asyncio-Thread. SSHSIG-Pruefung,
+   SQLite-Zugriffe und Unix-Socket-Aufrufe duerfen dort nicht blockieren.
+2. Event-Payloads lassen sich als FlowScope pro Ausloesung erfassen. Actions
+   erhalten diese Momentaufnahme; ihre Standardimplementierung startet einen
+   Worker ueber `run_in_executor`. Es gibt keinen Rueckgabekanal vom
+   Action-Worker zur urspruenglichen TCP-Verbindung.
+3. `context.fired()` kann wegen Conditions oder Cooldown ohne Action enden.
+   Events sind damit keine dauerhafte Auftragswarteschlange.
+4. Delivery kann signiertes Submit, idempotente Registrierung, Verarbeitung und
+   signiertes Pickup. Ein Response-Parser fuer den Netzwerkclient fehlt noch.
+5. WICHTIG: `submit_request()` prueft Signatur und Zeitfenster, aber bisher keine
+   Zuordnung `client_key_id -> account`. Das alte Feld `allowed_client_key_ids`
+   der Signing-Policy wird lokal nicht ausgewertet. Vor einem Listener muss
+   Delivery diese Autorisierung ausdruecklich erzwingen.
+6. SQLite-Verbindungen gehoeren aktuell ihrem erzeugenden Thread. Event und
+   Action duerfen keine einzelne DeliveryOrderStore-Instanz ueber beliebige
+   Executor-Threads teilen.
+7. `expires_at` und Statuswerte sind vorhanden; aktive Ablaufbehandlung,
+   Wiederanlauf-Scheduling, Speicherquoten und ein TCP-Dispatcher fehlen.
+   Vorhandene Enum-Werte bedeuten noch keine implementierte Funktion.
+
+## Eignung des Event-Action-Prinzips
+
+Geeignet, wenn `accepted` bedeutet: dauerhaft angenommen, Ausfuehrung erfolgt
+asynchron. Ungeeignet als einfacher synchroner RPC-Mechanismus, bei dem eine
+Action noch ueber die alte TCP-Verbindung antworten soll.
+
+ENTSCHIEDEN: Fluffy-Conditions sollen eine zusaetzliche administrative Sperre
+bilden, beispielsweise einen globalen Schalter oder ein Buerozeitenfenster.
+Damit hat das Event-Action-Paar einen fachlichen Zweck. Conditions ergaenzen
+SSHSIG, Delivery-Accountberechtigung und Signing-Policy; sie ersetzen keine davon.
+
+Arbeitsvorschlag fuer die genaue Semantik: Conditions gelten fuer die Annahme
+NEUER Auftraege. False bedeutet sofort REQUEST_BLOCKED; kein accepted, kein
+Signieren, kein spaeteres automatisches Nachholen des gesperrten Auftrags.
+Ein Admin kann dadurch neue Zertifikatsanforderungen ausserhalb des Fensters
+verhindern. Conditions werden serverseitig anhand der aktuellen Zeit und eines
+unveraenderlichen Request-Snapshots ausgewertet, nicht anhand des signierten
+Client-Zeitstempels. Zeitzone und Sommerzeitverhalten der Zeitcondition muessen
+explizit konfiguriert bzw. dokumentiert werden.
+
+Ein Event ist direkt mit genau einer passenden Action verbunden. Conditions
+sind erlaubt; fire_delay und cooldown bleiben in v1 deaktiviert, kombinierende
+Eventoperatoren auf dem Verarbeitungspfad ausgeschlossen. So gibt es eine
+sofortige Entscheidung je Anfrage. Fehler bei der Condition-Auswertung geben
+nicht frei: generischer Fehler an den Client, konkrete Diagnose nur im Log.
+
+Die Annahme ist erst nach der dauerhaften Action-Freigabe abgeschlossen.
+Vorher ist ein Auftrag hoechstens pending_admission, niemals accepted.
+Fluffy muss das Ergebnis der einmaligen Condition-/Dispatch-Auswertung an den
+Adapter melden; das heutige stille `return` von context.fired() reicht nicht.
+Keine zweite separate Condition-Pruefung ausserhalb des normalen Event-Pfads.
+
+Noch zu bestaetigende Grenze: bereits angenommene Auftraege duerfen fertig
+werden und abgeholt werden, auch wenn sich das Zeitfenster inzwischen schliesst.
+Ein identischer Submit-Retry fragt nur die vorhandene Annahme ab. Die Sperre
+widerruft weder diese Freigabe noch ausgestellte Zertifikate. Soll wirklich
+jede neue Signieroperation ausserhalb des Fensters verhindert werden, braucht
+es eine zusaetzliche Pruefung vor dem Dispatch und eine Regel fuer unterbrochene
+Auftraege; eine reine Event-Condition garantiert diese strengere Grenze nicht.
+
+Falls die notwendige dauerhafte Runtime Fluffy zu stark belastet, ist die
+Alternative ein eigenstaendiger Delivery-Listener mit internem Worker. Fluffy
+kann dann angenommene/fertige Auftraege beobachten oder ueber eine explizite
+Freigabe-API beeinflussen. Delivery-Protokoll, Policy und Client bleiben gleich.
+
+## Gemeinsame Voraussetzungen
+
+### Identitaet und Autorisierung
+
+Neue root-eigene Delivery-Konfiguration, Vorschlag:
+`/etc/sdv/signer/delivery/delivery.json`. Separate Client-Policy, Vorschlag:
+`/etc/sdv/signer/delivery/clients.json`, mit versioniertem Schema, etwa:
+
+    {"schema_version":"1.0.0","clients":{
+      "uwe_laptop":{"allowed_accounts":["uwe"]}
+    }}
+
+`client_key_id` benennt den Principal in
+`/etc/sdv/signer/delivery/allowed_signers`. Eine gueltige Signatur allein
+berechtigt nicht zu beliebigen Accounts. Unbekannte Zuordnungen werden abgelehnt.
+Profile, Zertifikatsprincipals und Laufzeiten begrenzt weiterhin die unabhaengige
+Signing-Policy. Weitere clientbezogene Einschraenkungen koennen spaeter folgen.
+Die bestehende Signing-Konfigurationsdatei wird dafuer nicht umgedeutet.
+
+### Dauerhaftigkeit und Ausfuehrung
+
+Eine eigene Delivery-Datenbank, vorgeschlagen
+`/var/lib/sdv-signer-delivery/orders.sqlite3`, ist verbindlicher Auftragszustand.
+Eine Runtime pro Listener/Delivery-Konfiguration besitzt genau einen begrenzten
+Worker und erstellt/benutzt/schliesst dessen SQLite-Verbindung in diesem Thread.
+Alle Operationen kommen als unveraenderliche Commands an diesen Worker.
+
+Neuer Submit: Signatur -> Client/Account-Policy -> Retry/Zeitfenster ->
+Auftrag als pending_admission vorbereiten -> Fluffy-Conditions einmal auswerten
+-> bei True Action -> Freigabe und ACCEPTED atomar committen -> accepted senden.
+Bei False: terminal REJECTED/REQUEST_BLOCKED, keine Dispatch-Freigabe. Die
+kurzlebige Vorregistrierung ist keine Warteschlange auf kuenftige Oeffnungszeiten.
+
+Action: nur `(runtime_ref, order_id)` erfassen und dem Worker die dauerhafte
+Freigabe fuer genau diese vorbereitete Anfrage melden. Zustand, Freigabe und
+Auditdaten zur Entscheidung werden atomar geschrieben. Der TCP-Adapter wartet
+asynchron auf dieses Annahmeergebnis, nicht auf die Zertifikatserstellung.
+Signatur und Clientpolicy werden auch bei Retries erneut geprueft.
+
+Recovery: nur bereits angenommene/freigegebene und unterbrochene signing-
+Auftraege automatisch mit derselben order_id verarbeiten. Pending-admission-
+Auftraege nach Crash nicht automatisch feuern oder freigeben. Ein Client-Retry
+muss den aktuellen Event-/Condition-Pfad erneut durchlaufen; ein alter
+In-Memory-Freigabeversuch darf keinen neuen Versuch bestaetigen (Attempt-ID).
+REJECTED bleibt fuer dieselbe Retry-Identitaet abgelehnt; ein bewusst neuer
+Versuch braucht eine neue signierte Request-ID. Annahmeversuche besitzen eine
+kurze Frist; verspaetete Action-Commands werden vor dem Commit abgewehrt.
+
+Commit vor verlorenem Reply: derselbe signierte Submit liefert wieder dieselbe
+angenommene order_id, ohne neue Freigabe oder neue Zertifikatsbestellung. Vor
+Commit ausgefallene Verbindung: der Client kann einen unklaren Ausgang mit
+dieser Retry-Identitaet klaeren. Eine abgelaufene/abgelehnte Vorregistrierung
+ist niemals eine implizite Dispatch-Freigabe. Queue-Ueberlauf vor Freigabe:
+SERVICE_BUSY; bestaetigte Auftraege werden anhand der DB nachgeholt.
+
+Netzwerk-, Auth- und Unix-Socket-Operationen bekommen Fristen; ein einzelner
+Auftrag darf den Worker nicht dauerhaft blockieren. Jobs und Netzwerkanfragen
+werden fair abwechselnd bedient. Eine erste serielle Runtime ist fuer das
+anfangs geringe Volumen ausreichend; Parallelisierung ist kein v1-Ziel.
+
+### Ablauf und Retry-Schutz
+
+Ablaufzeit vor Dispatch und Pickup pruefen. Ausgelaufene Auftraege werden nicht
+neu signiert. Pickup ist wiederholbar; kein destruktives `picked_up` nach einer
+moeglicherweise verlorenen Antwort. Zertifikatslaufzeit und Abholfrist sind
+verschiedene Groessen; ein abgelaufenes Zertifikat wird nicht still erneuert.
+
+Retry-Identitaeten nicht zusammen mit grossen Artefakten unbedacht loeschen:
+Tombstones mindestens bis zum Ende des moeglichen Request-Zeitfensters aufheben.
+Keine Bereinigung aktiver Signierauftraege. Delivery- und Signer-Retention muessen
+aufeinander abgestimmt sein; Garbage Collection im Signing-Spool braucht eine
+separate sichere Umsetzung. Quoten und Retention sind vor Freigabe festzulegen.
+
+### Transport und Protokoll
+
+Arbeitsvorschlag: TCP ausschliesslich an `127.0.0.1`, Zugriff ueber einen extern
+aufgebauten SSH-Tunnel. Der Tunnel authentifiziert den Server; SSHSIG den Client.
+Quell-IP am Listener ist keine Client-Identitaet. Kein direkter LAN-/Internet-
+Listener ohne gesondertes TLS-/Serverauthentifizierungs-Konzept.
+
+Eine kompakte UTF-8-JSON-Zeile plus LF je Request und Response, eine Verbindung
+pro Austausch. Armored SSHSIG wird innerhalb JSON escaped; keine echten
+Zeilenumbrueche im Frame. Maximal 64 KiB JSON ohne Terminator in beide Richtungen,
+Lesen/Schreiben jeweils begrenzt. Doppelte JSON-Keys, NaN und ungueltiges UTF-8
+ablehnen. Laengen vor teurer Verarbeitung pruefen, auch bei Responses.
+
+Vorgeschlagene Anfangswerte: 16 gleichzeitige Verbindungen, 32 wartende Worker-
+Commands, Lese-/Schreibfrist 5 s, Auth-Verifikation 5 s, Unix-Austausch 10 s,
+Bearbeitungsfrist einer TCP-Anfrage 30 s. Werte zentral konfigurieren und testen;
+Queue-Wartezeit zaehlt zur Frist. Bereits laufende Side Effects verschwinden
+nicht durch asyncio-Cancellation: nach Timeout mit derselben Retry-ID fortsetzen.
+
+Die vorhandenen Submit/Pickup-Typen und kanonischen Bytes werden weiterverwendet.
+Neue benoetigte Fehler: AUTHORIZATION_DENIED, REQUEST_BLOCKED, SERVICE_BUSY, ORDER_EXPIRED,
+INTERNAL_ERROR. Vorschlag: public protocol 1.1.0 mit entsprechend aktualisierten
+Parsern/Schemas/Tests; beide Enden gemeinsam aktualisieren, kein stilles
+Akzeptieren unbekannter Versionen. Das lokale Signer-Protokoll bleibt 1.0.0.
+Unkorrelierbares/kaputtes Framing wird geschlossen; wohlgeformte korrelierbare
+Anfragen bekommen eine passende strukturierte Antwort. Keine erfundenen
+request_ids, Operationsnamen oder Server-Stacktraces in Antworten.
+
+## Umsetzung in pruefbaren Schritten
+
+1. Beschlossene Condition-Sperre mit genauer Annahme-/Retry-Semantik und den
+   unten genannten offenen Punkten konkretisieren; danach diesen Entwurf verbindlich machen.
+2. Delivery-Clientpolicy, Ablauf-/Retry-Regeln und oeffentliche Fehler/Parser
+   implementieren; zunaechst ohne Netzwerk oder Fluffy testen.
+3. Begrenzte dauerhafte Delivery-Runtime, Outbox und Recovery implementieren.
+4. Async-Hook und Lebenszyklus der Fluffy-TCP-Basis erweitern; bestehende
+   TCP-Plugins unveraendert testen. Dann Event und Action nach Teilplaenen.
+5. Client und Transportvertrag mit Fragmentierung, Retries und FIDO-Verhalten.
+6. Systemtest ueber SSH-Tunnel, anschliessend Fluffy-Neustart/Verbindungsverlust
+   zwischen jedem Commit, Event, Action, Signieren und Antwort simulieren.
+
+Noch gemeinsam zu entscheiden: Sperre nur fuer neue Annahmen oder auch fuer
+bereits angenommene Auftraege vor Signing/Pickup; Listenerport; Retention/Quoten; Client-Polling ohne staendige FIDO-Beruehrung;
+Umfang der lokalen Zertifikatspruefung vor dem Schreiben. Diese Punkte sind in
+den Teilplaenen konkretisiert und werden nicht als bereits beschlossen behandelt.
+
+## Urspruenglicher Entwurf (zur Nachvollziehbarkeit)
+
+Event- und Action-Plugin zur Ansteuerung des SSH-Zertifikat-Delivery-Dienstes.
+==============================================================================
+
+Projektuebergreifendes Basisverzeichnis ist
+
+BASE=/server/devel/sdv/privat/uwe/source/
+
+Fluffy-Sourcen:
+
+$BASE/fluffy/package_main/server/src/sdv/sec/fluffy/
+
+Fluffy und der Delivery-Service laufen auf dem selben Host.
+
+
+Event
+-----
+
+Die Eventklasse wird wenn moeglich von sdv.sec.fluffy.event_tcp_base abgeleitet.
+Eine konfigurierte Eventinstanz lauscht auf einer vorgegebenen Adresse.
+Eingehende Requests werden geprueft und ggf verworfen, oder es wird geantwortet
+und gefeuert.
+
+Action
+------
+
+Die Actionklasse koennte action_gen_ssh_certificate oder aehnlich heissen.
+
+
+
+Tool
+----
+
+Sinnvollerweise muesste es ein Tool geben, mit dem man ein Zertifikat anfordern kann, etwa
+
+sdv_gen_certificate --host <fluffyhost> --port <fluffyport> --signer-key <path/to/key> --public-key <path/to/key.pub> --client-key-id <principal_registered_at_service>
+
+Das Tool schickt einen submit-Request und kurze Zeit spaeter einen pickup-Request.
+Dann schreibt es das neue Zertifikat nach path/to/key-cert.pub
+

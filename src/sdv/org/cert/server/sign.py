@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import sys, tempfile, subprocess
+from pathlib import Path
+
+from typing import Final
+
+from ..common.protocol import (
+	request_gen_certificate,
+	build_sdv_cert_id,
+	bytes_to_hex
+	)
+from ..common.exceptions import (
+	error_bad_public_key,
+	)
+from ..server.config import (
+	get_config
+	)
+
+#----- Constants and configuration ----------------------------#
+
+# Set of all possible extensions
+ALL_EXTENSIONS: Final = (
+	"permit-X11-forwarding",
+	"permit-agent-forwarding",
+	"permit-port-forwarding",
+	"permit-pty",
+	"permit-user-rc",
+	)
+
+def sign_data(data: bytes, path_to_sig_key: str, namespace: str) -> bytes:
+	cmd = [
+		get_config().path_to_ssh_keygen,
+		"-Y", "sign",
+		"-f", str(Path(path_to_sig_key).expanduser()),
+		"-n", namespace,
+       		]
+	result = subprocess.run(cmd,input=data,capture_output=True,check=True)
+	return result.stdout
+
+def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> bool:
+	with tempfile.TemporaryDirectory(prefix="sdv-org-cert-") as tmp_dir_str:
+		tmp_dir_path = Path(tmp_dir_str)
+		path_to_sig = tmp_dir_path / "signature"
+		path_to_sig.write_bytes(signature)
+		with open(path_to_sig,"rb") as fin:
+			print("SIGNATURE:",bytes_to_hex(fin.read()))
+		cmd = [
+			get_config().path_to_ssh_keygen,
+			"-Y", "verify",
+			"-f", get_config().path_to_allowed_signers,
+			"-I", account,
+			"-n", namespace,
+			"-s", str(path_to_sig),
+		        ]
+		try:
+			result = subprocess.run(cmd,input=data,capture_output=True,check=True)
+		except Exception as e:
+			print("ERROR:",str(e))
+		return result.returncode == 0
+
+
+
+# Returns the certificate as string
+def sign(req: request_gen_certificate) -> str:
+# 1. Write key to be certified to temporary file.
+	with tempfile.TemporaryDirectory(prefix="sdv-org-cert-") as tmp_dir_str:
+		tmp_dir_path = Path(tmp_dir_str)
+		path_to_public_key = tmp_dir_path / "key.pub"
+		path_to_public_key.write_text(req.public_key + "\n", encoding="utf-8")
+# 2. Check key
+		result = subprocess.run([get_config().path_to_ssh_keygen,"-l","-f",str(path_to_public_key)])
+		if result.returncode != 0:
+			raise error_bad_public_key
+# 3.1. Build command for signing
+		cmd = [get_config().path_to_ssh_keygen,
+			"-q",
+			"-s", get_config().path_to_ssh_ca,
+			"-I", f"sdv_{build_sdv_cert_id(req)}",
+			"-V", f"+{req.validity_sec}s",
+			"-n", req.principal,
+			"-O", "clear",
+			]
+# Todo: restrict
+		for ext in ALL_EXTENSIONS:
+			cmd += ["-O",ext]
+		cmd.append(str(path_to_public_key))
+# 3.2 Sign key and read certificate
+		result = subprocess.run(cmd)
+		path_to_cert = tmp_dir_path / "key-cert.pub"
+		cert = path_to_cert.read_text(encoding="utf-8")
+		return cert
+		

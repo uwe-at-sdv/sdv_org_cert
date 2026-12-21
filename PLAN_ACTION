@@ -1,0 +1,108 @@
+# PLAN_ACTION — gespeicherten Zertifikatsauftrag verarbeiten
+
+Stand 2026-12-18; Entwurf. Gemeinsame Vorgaben: PLAN_FLUFFY_EVENT_ACTION_PAIR.
+
+## Vertrag
+
+Fluffy-Plugin `server/src/sdv/sec/fluffy/plugins/action_process_ssh_certificate.py`,
+abgeleitet von `action_base`. Eine Action verbindet einen statisch bestimmten
+Delivery-Event mit dessen Runtime. Die Konfigurationsverknuepfung folgt Fluffys
+bestehendem `<attach>`-Mechanismus; exakte XML-Attribute beim Implementieren
+an dessen Plugin-/Expression-Schema anbinden.
+
+V1 erlaubt nur den direkten Event mit optionalen Conditions als Quelle. Event- und Action-Link muessen
+auf dieselbe Runtime zeigen. Genau eine verarbeitende Action pro Event. Die
+Action nimmt weder public_key, account oder profile als Expressions entgegen,
+noch Shellbefehle, CA-Pfade oder Artefaktpfade.
+
+## Mainloop und Worker
+
+`prepare_execute_in_mainloop(event, flow)` liest `out_order_id` und die
+Admission-Attempt-ID aus dem
+uebergebenen unveraenderlichen Flow und erfasst die statische Runtime-Referenz.
+Es liest nicht spaeter mutable Eventzustandswerte aus dem Action-Thread.
+
+`execute_separate_thread()` uebergibt diesen kleinen Command an die begrenzte
+Delivery-Runtime. Es benutzt keine SQLite-Connection aus dem Mainloop und
+ruft nicht unmittelbar ssh-keygen oder die Signing-Policy auf.
+
+Die Runtime akzeptiert den Command nur fuer einen offenen, nicht abgelaufenen
+Annahmeversuch mit passender Attempt-ID nach positivem Condition-Dispatch. Sie
+bestaetigt erst nach atomarem Setzen der Freigabe und des ACCEPTED-Zustands. Danach verarbeitet ihr Scheduler den Auftrag mit
+`DeliveryService.process_order(order_id)`. Vor Dispatch: Auftrag existiert,
+gehoert zur Runtime, ist nicht abgelaufen und hat eine Dispatch-Freigabe.
+Wiederholte Commands fuer dieselbe ID sind idempotent.
+
+Der Action-Erfolg bedeutet damit 'Verarbeitung dauerhaft eingeplant'. Das
+Zertifikatsergebnis steht im Delivery-Store und wird per Pickup gelesen.
+Kein Action-Future, Socket oder Writer wird als Payload durch Fluffy gereicht.
+Bei voller Runtime-Queue meldet die Action einen retrybaren Fehler; ein
+Client-Retry muss eine neue aktuelle Condition-Auswertung durchlaufen.
+Eine volle Queue darf keine spaeter automatisch wirksame Freigabe hinterlassen.
+
+## Zustandsmodell und Recovery
+
+    pending_admission (Attempt-ID, kurze Frist)
+       -- Condition false --> rejected (REQUEST_BLOCKED)
+       -- Condition true + Action-Commit --> accepted + dauerhafte Freigabe
+       -- Worker ------------------------> signing
+       -- Ergebnis ----------------------> ready | failed
+
+Nur die atomar gespeicherte Annahme berechtigt zum Dispatch. Positive Condition
+oder geplanter Action-Thread allein sind keine dauerhafte Freigabe.
+
+Transportfehler oder Signer-processing: signing bleibt retrybar, gleiche ID.
+READY/FAILED sind terminal fuer die Signierung. Wiederholte Action bewirkt keine
+neue Signierung; Daten und ID werden niemals aus Clientfeldern rekonstruiert.
+
+Notwendige Store-Erweiterungen: Schema-Migration fuer pending_admission/rejected,
+Admission-Attempt-ID/-Frist und dauerhafte Freigabe; Abfrage faelliger freigegebener
+Auftraege, naechster Versuch, Ablaufpruefung und begrenzte Batches.
+Start-Wiederherstellung nutzt dieselben Methoden wie der normale Scheduler.
+Ein Prozess exklusiv pro Store; keine parallelen Worker fuer denselben Auftrag.
+
+Retry-Vorschlag: 1, 2, 4, 8, danach maximal 30 Sekunden Abstand plus kleiner
+Jitter, bis zur Auftragsfrist. Kein Terminalfehler wegen eines einzelnen
+Socket-Timeouts. Falls der Signer bereits erfolgreich war, liefert derselbe
+order_id-Aufruf dessen gespeichertes Ergebnis. Ein dauerhaft nicht erreichbarer
+Signer endet erst an der vereinbarten Frist als expired/unavailable.
+
+Recovery bereits freigegebener Auftraege darf im Arbeitsvorschlag ohne erneutes
+Fluffy-Event laufen. Nicht freigegebene Auftraege werden nie automatisch erneut
+ausgeloest: nur ein Client-Retry darf einen aktuellen Annahmeversuch starten.
+REJECTED bleibt fuer dieselbe Request-ID abgelehnt. Alte Action-Commands nach
+Timeout/Restart duerfen einen neueren Versuch nicht freigeben.
+
+Die Freigabe ist eine Annahmeentscheidung zum damaligen Zeitpunkt. Soll ein
+spaeterer Sperrschalter auch bereits angenommene Jobs stoppen, ist zusaetzlich
+ein Dispatch-Gate mit definiertem Retry-/Cancel-Verhalten erforderlich.
+
+## Betrieb und Abnahme
+
+Dry-run zeigt die beabsichtigte Verarbeitung, schreibt aber weder Auftrag noch
+Dispatch-Freigabe und verbindet sich nicht mit dem Signer. Beim Shutdown keine
+neuen Jobs starten; den aktiven begrenzten Aufruf beenden lassen, dann Store
+schliessen. Nicht abgearbeitete Jobs bleiben persistent. Ein verlorener
+Action-Thread ist kein Grund, den Auftrag als fehlgeschlagen zu markieren.
+
+Tests:
+
+* Zwei schnelle Events: jede Action erhaelt ihre eigene order_id/Attempt-ID.
+* False-Condition fuehrt zu keiner verarbeitenden Action. Veraltete oder
+  abgelaufene Attempt-ID kann nicht committen; Recovery gibt sie nicht frei.
+* Gefaelschter/anderer Source-Link und andere Runtime werden abgewiesen.
+* Wiederholte Action und Recovery liefern dasselbe Artefakt, keine neue ID.
+* Crash vor und nach Dispatch-Commit sowie nach Signiererfolg vor Delivery-
+  Commit: nach Restart konsistentes Ergebnis.
+* Retry-Later, Signer-processing, Policy-Denial und abgelaufener Auftrag.
+* Voller Command-Puffer, fehlende Action, Dry-run und Shutdown verlieren keine
+  zuvor bestaetigten Auftraege und starten keine unerlaubte Signierung.
+* Fremde Threadzugriffe auf SQLite treten nicht auf; keine pauschale Loesung
+  durch `check_same_thread=False` ohne Serialisierung.
+
+## Begruendung fuer die Action
+
+Der Admin moechte Fluffy-Conditions als globale Sperre und Zeitfenster nutzen.
+Damit hat der direkte Event-Action-Pfad einen fachlichen Zweck: nur ein positiv
+ausgewertetes Event kann eine neue Annahme freigeben. Die dauerhafte Runtime
+sichert anschliessend die Ausfuehrung und den Wiederanlauf ab.

@@ -87,7 +87,7 @@ def _sign_request(
 			raise RuntimeError("ssh-keygen did not create an SSHSIG file") from exc
 
 
-def _submit_request(args: argparse.Namespace, *, timestamp: int) -> RequestSubmitSshCertificate:
+def make_submit_request(args: argparse.Namespace, *, timestamp: int) -> RequestSubmitSshCertificate:
 	unsigned = RequestSubmitSshCertificate(
 		request_id=secrets.token_urlsafe(24),
 		client_key_id=args.client_key_id,
@@ -105,7 +105,7 @@ def _submit_request(args: argparse.Namespace, *, timestamp: int) -> RequestSubmi
 	)
 
 
-def _pickup_request(
+def make_pickup_request(
 	args: argparse.Namespace,
 	*,
 	order_id: str,
@@ -142,7 +142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 					signature_verifier=verifier,
 					max_request_drift_sec=args.max_request_drift_sec,
 				)
-				submit = _submit_request(args, timestamp=current_time)
+# submit request
+				submit = make_submit_request(args, timestamp=current_time)
 				registered = service.submit_request(submit, now=current_time)
 				if registered.disposition is RegistrationDisposition.CONFLICT:
 					raise RuntimeError("unexpected retry-identity conflict for a fresh request")
@@ -157,7 +158,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 					},
 					indent=2, sort_keys=True,
 				))
-				pickup = _pickup_request(args, order_id=registered.order.order_id, timestamp=current_time)
+# pickup request
+				pickup = make_pickup_request(args, order_id=registered.order.order_id, timestamp=current_time)
 				print(json.dumps(service.pickup_request(pickup, now=current_time).to_json_object(), indent=2, sort_keys=True))
 	except (OSError, RuntimeError, RequestAuthenticationError, LocalSignerClientError, ValueError) as exc:
 		print(f"probe_delivery_end_to_end: {exc}", file=sys.stderr)
