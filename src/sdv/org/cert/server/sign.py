@@ -12,9 +12,13 @@ from sdv.org.cert.common.protocol import (
 	)
 from sdv.org.cert.common.exceptions import (
 	error_bad_public_key,
+	error_no_such_profile,
 	)
 from sdv.org.cert.server.config import (
 	get_config
+	)
+from sdv.org.cert.server.profiles import (
+	get_profile_config
 	)
 
 #----- Constants and configuration ----------------------------#
@@ -62,6 +66,11 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 
 # Returns the certificate as string
 def sign(req: request_gen_certificate) -> str:
+	prf = get_profile_config().profiles.get(req.profile,None)
+	if prf is None:
+		raise error_no_such_profile(req.profile + " bla")
+	prf.authorize(req)
+
 # 1. Write key to be certified to temporary file.
 	with tempfile.TemporaryDirectory(prefix="sdv-org-cert-") as tmp_dir_str:
 		tmp_dir_path = Path(tmp_dir_str)

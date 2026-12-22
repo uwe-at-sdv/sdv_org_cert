@@ -16,6 +16,7 @@ class config:
 	path_to_allowed_signers: str
 	path_to_server_certificate_chain: str
 	path_to_server_private_key: str
+	path_to_profiles: str
 
 	host: str
 	port: int
@@ -38,6 +39,7 @@ class config:
 			path_to_allowed_signers = section_paths["path_to_allowed_signers"]
 			path_to_server_certificate_chain = section_paths["path_to_server_certificate_chain"]
 			path_to_server_private_key = section_paths["path_to_server_private_key"]
+			path_to_profiles = section_paths["path_to_profiles"]
 
 			section_network = data["network"]
 			host = section_network["host"]
@@ -55,6 +57,7 @@ class config:
 				path_to_allowed_signers,
 				path_to_server_certificate_chain,
 				path_to_server_private_key,
+				path_to_profiles,
 				host,
 				port,
 				max_length_of_request,
@@ -71,6 +74,7 @@ class config:
 			self.path_to_allowed_signers,
 			self.path_to_server_certificate_chain,
 			self.path_to_server_private_key,
+			self.path_to_profiles,
 			):
 			fd = os.open(p, flags)
 			file_stat = os.fstat(fd)
@@ -90,6 +94,7 @@ class config:
 		s += f'path_to_allowed_signers = "{self.path_to_allowed_signers}"\n'
 		s += f'path_to_server_certificate_chain = "{self.path_to_server_certificate_chain}"\n'
 		s += f'path_to_server_private_key = "{self.path_to_server_private_key}"\n'
+		s += f'path_to_profiles = "{self.path_to_profiles}"\n'
 		s += '\n'
 		s += '[network]\n'
 		s += f'host = "{self.host}"\n'
@@ -101,11 +106,13 @@ class config:
 		s += f'namespace = "{self.namespace}"\n'
 		return s
 
+DEFAULT_CONFIG_PATH = "/etc/sdv/org/cert/config.toml"
+
 the_config: config | None = None
 
-def load_config() -> None:
+def load_config(path: str = DEFAULT_CONFIG_PATH) -> None:
 	global the_config
-	the_config = config.from_toml("/etc/sdv/org/cert/config.toml")
+	the_config = config.from_toml(path)
 
 def get_config() -> config:
 # load_config is called early in executables; so we can assert this.

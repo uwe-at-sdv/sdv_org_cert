@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from dataclasses import dataclass
+from sdv.org.cert.common.exceptions import (
+	error_path_is_not_regular_file,
+	error_integer_out_of_bounds,
+	error_missing_section_in_config,
+	error_unauthorized,
+	)
+from sdv.org.cert.common.protocol import validate_identifier
+from typing import Any, Final
+
+KNOWN_EXTENSIONS: Final = (
+	"permit-X11-forwarding",
+	"permit-agent-forwarding",
+	"permit-port-forwarding",
+	"permit-pty",
+	"permit-user-rc",
+	)
+
+@dataclass(frozen=True)
+class profile:
+	name: str
+	allowed_accounts: frozenset[str]
+	allowed_principals: frozenset[str]
+	allowed_hosts: frozenset[str]
+	max_validity_sec: int
+	enabled_extensions: tuple[str, ...]
+	force_command: str | None = None
+
+	def authorize(self, req: Any) -> None:
+		if "*" not in self.allowed_accounts and req.account not in self.allowed_accounts:
+			raise error_unauthorized(f"Account '{req.account}' not allowed for profile '{self.name}'")
+
+		if "*" not in self.allowed_principals and req.principal not in self.allowed_principals:
+			raise error_unauthorized(f"Principal '{req.principal}' not allowed for profile '{self.name}'")
+
+		if "*" not in self.allowed_hosts and req.target_host not in self.allowed_hosts:
+			raise error_unauthorized(f"Target host '{req.target_host}' not allowed for profile '{self.name}'")
+
+		if req.validity_sec > self.max_validity_sec:
+			raise error_integer_out_of_bounds("validity_sec", 10, self.max_validity_sec)
+
+
+@dataclass(frozen=True)
+class profile_config:
+	profiles: dict[str, profile]
+
+	@classmethod
+	def from_toml(cls,path_to_toml: str) -> "profile_config":
+		with open(path_to_toml,"rb") as fin:
+			data = tomllib.load(fin)
+# Mandatory section "[profiles]"
+			section_profiles = data.get("profiles")
+			if section_profiles is None:
+				raise error_missing_section_in_config("profiles")
+# Collect profiles here.
+			parsed: dict[str, profile] = {}
+			
+			for name, prf in section_profiles.items():
+				validate_identifier(name)
+
+				accounts = frozenset(prf["allowed_accounts"])
+				principals = frozenset(prf["allowed_principals"])
+
+				hosts = frozenset(prf["allowed_hosts"])
+				max_validity_sec = int(prf["max_validity_sec"])
+				if not 10 <= max_validity_sec <= 365 * 24 * 60 * 60:
+					raise error_integer_out_of_bounds("validity_sec",10,365 * 24 * 60 * 60)
+
+				subsection_extensions = prf.get("extensions", {})
+				if not isinstance(subsection_extensions, dict):
+					raise ValueError(f"Profile '{name}': [extensions] must be a table")
+
+				enabled: list[str] = []
+				for ext_name, is_enabled in subsection_extensions.items():
+					if ext_name not in KNOWN_EXTENSIONS:
+						raise ValueError(f"Profile '{name}': unknown extension '{ext_name}'")
+					if not isinstance(is_enabled, bool):
+						raise ValueError(f"Profile '{name}': extension '{ext_name}' must be boolean")
+					if is_enabled:
+						enabled.append(ext_name)
+
+				force_cmd = prf.get("force_command")
+				if force_cmd is not None and not isinstance(force_cmd, str):
+					raise ValueError(f"Profile '{name}': force_command must be a string")
+
+				parsed[name] = profile(
+					name=name,
+					allowed_accounts=accounts,
+					allowed_principals=principals,
+					allowed_hosts=hosts,
+					max_validity_sec=max_validity_sec,
+					enabled_extensions=tuple(sorted(enabled)),
+					force_command=force_cmd,
+					)
+
+			return cls(profiles=parsed)
+
+the_profile_config: profile_config | None = None
+
+def load_profile_config(path_to_profiles: str) -> None:
+	global the_profile_config
+	the_profile_config = profile_config.from_toml(path_to_profiles)
+
+def get_profile_config() -> profile_config:
+# load_profile_config is called early in executables; so we can assert this.
+	assert the_profile_config is not None
+	return the_profile_config

@@ -26,8 +26,8 @@ from sdv.org.cert.client.config import (
 
 USER = os.getenv("USER")
 TARGET_HOST = "neoguul"
-PUBLIC_KEY_NAME = "id_rsa"
-PRINCIPAL = os.getenv("USER")
+PUBLIC_KEY_NAME = "id_ed25519"
+PRINCIPAL = "admin"
 VALID_SEC = 600
 
 def make_client_context() -> ssl.SSLContext:
@@ -58,7 +58,7 @@ async def main_async() -> None:
 	req = request_gen_certificate(
 		USER,
 		TARGET_HOST,
-		"weissnich",
+		"full",
 		public_key_str,
 		PRINCIPAL,
 		VALID_SEC
@@ -81,11 +81,14 @@ async def main_async() -> None:
 	await writer.drain()
 
 # Receive header
-	hdr_bytes = await reader.read(binary_header.SIZE)
+	hdr_bytes = await reader.readexactly(binary_header.SIZE)
 	hdr = binary_header.from_bytes(hdr_bytes)
+	if hdr.length > get_config().max_length_of_request:
+		print("Fatal: response too long, server dysfunctional.")
+		exit(1)
 	print(hdr)
 # Receive response
-	req_bytes = await reader.read(hdr.length)
+	req_bytes = await reader.readexactly(hdr.length)
 	rsp = response_certificate.from_bytes(req_bytes)
 	print(json.dumps(rsp.to_json_object()))
 

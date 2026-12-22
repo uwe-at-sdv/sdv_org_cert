@@ -1,0 +1,10 @@
+# Adapt identities to the office setup.
+# Current sign.py still enables ALL_EXTENSIONS regardless of this table.
+[profiles.full]
+allowed_accounts = ["alice"]
+allowed_principals = ["alice"]
+allowed_hosts = ["office-host"]
+max_validity_sec = 600
+
+[profiles.full.extensions]
+permit-pty = true

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys, asyncio, ssl, json, subprocess, dataclasses, time
+import argparse
 from pathlib import Path
 
 from sdv.org.cert.common.protocol import (
@@ -27,8 +28,13 @@ from sdv.org.cert.server.nonce import (
 	nonce_cache,
 	)
 from sdv.org.cert.server.config import (
+	DEFAULT_CONFIG_PATH,
 	load_config,
 	get_config
+	)
+from sdv.org.cert.server.profiles import (
+	load_profile_config,
+	get_profile_config
 	)
 
 the_nonce_cache = None
@@ -54,6 +60,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 	cipher = ssl_object.cipher() if ssl_object is not None else None
 	print(f"server: TLS client connected from {peer}; cipher={cipher}")
 
+	rsp: response_certificate | None = None
 	try:
 # Receive header
 		hdr_bytes = await reader.readexactly(binary_header.SIZE)
@@ -90,6 +97,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 # iv. Nonce check and update - AFTER verification!
 		if not get_nonce_cache().check_and_store(hdr.nonce, hdr.timestamp):
       			raise error_nonce_already_used()
+
 # Generate certificate
 		cert = await asyncio.to_thread(sign,req)
 # Build response
@@ -112,18 +120,21 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 	finally:
 		try:
 # Client might have closed the connection.
-			if not writer.is_closing():
+			if rsp is not None and not writer.is_closing():
 # Send header
 				writer.write(hdr.to_bytes())
 # Send response
 				writer.write(rsp.to_bytes())
-			await writer.drain()
+				await writer.drain()
 		except Exception as e:
 # We cannot send any response so just log.
 			print(str(e))
 		finally:
 			writer.close()
-			await writer.wait_closed()
+			try:
+				await asyncio.wait_for(writer.wait_closed(), timeout=5)
+			except (OSError, TimeoutError):
+				pass
 			print("server: connection closed")
 
 async def main_async() -> None:
@@ -135,14 +146,33 @@ async def main_async() -> None:
 		ssl=make_server_context(),
 		)
 	async with server:
+		print(f"server: ready; listening with TLS on {get_config().host}:{get_config().port}", flush=True)
 		await server.serve_forever()
 
 # Check config and run mainloop.
-def main() -> None:
-	load_config()
-	get_config().ensure_paths()
-	build_nonce_cache()
-	asyncio.run(main_async())
+def main(argv: list[str] | None = None) -> int:
+	parser = argparse.ArgumentParser(description="Run the SDV SSH certificate TLS server")
+	parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="server TOML configuration (default: %(default)s)")
+	parser.add_argument("--check-config", action="store_true", help="check configuration, files, profiles and TLS credentials without listening")
+	args = parser.parse_args(argv)
+	try:
+		print(f"server: configuration {args.config}", flush=True)
+		load_config(args.config)
+		get_config().ensure_paths()
+		build_nonce_cache()
+		load_profile_config(get_config().path_to_profiles)
+		if args.check_config:
+			make_server_context()
+			print("server: configuration is valid", flush=True)
+			return 0
+		asyncio.run(main_async())
+	except KeyboardInterrupt:
+		# systemd uses SIGINT so asyncio.Runner cancels and cleans up its tasks.
+		print("server: stopped", flush=True)
+	except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+		print(f"server: failed: {exc}", file=sys.stderr, flush=True)
+		return 2
+	return 0
 
 if __name__ == "__main__":
-	main()
+	raise SystemExit(main())

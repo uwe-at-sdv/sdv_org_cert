@@ -5,20 +5,45 @@ from typing import Tuple
 class error_base(RuntimeError):
 	pass
 
-class error_bad_magic_string(error_base):
-	def __init__(self,exp: Tuple[str], got: str):
-		self._exp = exp
+#----- Configuration ------------------------------------------#
+class error_missing_section_in_config(error_base):
+	def __init__(self,missing: str):
+		self._missing = missing
+	def __str__(self):
+		return f"Missing section in config: {self._missing}"
+
+class error_expect_identifier(error_base):
+	def __init__(self,got: str):
 		self._got = got
 	def __str__(self) -> str:
-		return f"bad magic string; expected one of {{{' '.join(self._exp)}}}, got '{self._got}'."
+		return f"Expected identifier, got '{self._got}'."
 
-class error_bad_public_key(error_base):
+#----- Environment --------------------------------------------#
+class error_path_is_not_regular_file(error_base):
+	def __init__(self,path: str):
+		self._path = path
 	def __str__(self) -> str:
-		return "Bad public key"
+		return f"{self._path} is not regular file."
 
-class error_public_key_too_small(error_base):
+class error_not_a_directory(error_base):
+	def __init__(self,path: str):
+		self._path = path
 	def __str__(self) -> str:
-		return "Public key too small"
+		return f"{self._path} is not a directory."
+
+#----- Validation ---------------------------------------------#
+class error_unauthorized(error_base):
+	def __init__(self, details: str):
+		self._details = details
+	def __str__(self) -> str:
+		return f"Unauthorized {self._details}"
+	
+class error_no_such_profile(error_base):
+	def __init__(self, prf: str):
+		self._profile = prf
+	def __str__(self) -> str:
+		return f"No such profile: {self._profile}"
+	
 
 class error_integer_out_of_bounds(error_base):
 	def __init__(self,name: str, a: int, b: int):
@@ -34,6 +59,21 @@ class error_timestamp_out_of_bounds(error_base):
 		self._now = now
 	def __str__(self) -> str:
 		return f"Timestamp out of bounds. Server has time {self._now} right now. Please check client time, maximimum allowed skew is {self._skew} seconds."
+
+class error_bad_magic_string(error_base):
+	def __init__(self,exp: Tuple[str], got: str):
+		self._exp = exp
+		self._got = got
+	def __str__(self) -> str:
+		return f"bad magic string; expected one of {{{' '.join(self._exp)}}}, got '{self._got}'."
+
+class error_bad_public_key(error_base):
+	def __str__(self) -> str:
+		return "Bad public key"
+
+class error_public_key_too_small(error_base):
+	def __str__(self) -> str:
+		return "Public key too small"
 
 class error_nonce_already_used(error_base):
 	def __str__(self) -> str:
@@ -59,20 +99,3 @@ class error_invalid_signature(error_base):
 	def __str__(self) -> str:
 		return " ".join(self._details)
 
-class error_expect_identifier(error_base):
-	def __init__(self,got: str):
-		self._got = got
-	def __str__(self) -> str:
-		return f"Expected identifier, got '{self._got}'."
-
-class error_path_is_not_regular_file(error_base):
-	def __init__(self,path: str):
-		self._path = path
-	def __str__(self) -> str:
-		return f"{self._path} is not regular file."
-
-class error_not_a_directory(error_base):
-	def __init__(self,path: str):
-		self._path = path
-	def __str__(self) -> str:
-		return f"{self._path} is not a directory."

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — sdv-org-cert (2026-12-22)
+
+- Package the new `sdv.org.cert` TLS server and client independently of the
+  earlier Signer/Delivery implementation.
+- Add `sdv-org-cert.service` and `sdv_org_cert_install_service`, including
+  preview, configuration/TLS preflight, unit validation and atomic installation.
+- Add server `--config` and `--check-config` options, unbuffered journal output
+  through the unit, and clean asyncio shutdown using systemd's SIGINT.
+- Avoid constructing a response when an incomplete client task is cancelled.
+- Add configuration examples, office installation instructions and ten service
+  tests; preserve previous documentation in `docs/README_SIGNER_DELIVERY.md`.
+
 ## 0.1.0 — 2026-12-15
 
 - Package a systemd unit template and `sdv-signer-install-service` command with
