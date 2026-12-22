@@ -3,12 +3,14 @@ from __future__ import annotations
 import os, stat, tomllib
 from pathlib import Path
 from dataclasses import dataclass
-from ..common.exceptions import (
+from sdv.org.cert.common.exceptions import (
 	error_path_is_not_regular_file,
 	)
 
 @dataclass(frozen=True)
 class config:
+	debug: bool
+
 	path_to_ssh_keygen: str
 	path_to_ssh_ca: str
 	path_to_allowed_signers: str
@@ -18,6 +20,7 @@ class config:
 	host: str
 	port: int
 	max_length_of_request: int
+	max_clock_skew_sec: int
 
 	namespace: str
 
@@ -25,6 +28,9 @@ class config:
 	def from_toml(cls,path_to_toml: str) -> "config":
 		with open(path_to_toml,"rb") as fin:
 			data = tomllib.load(fin)
+
+			section_general = data["general"]
+			debug = section_general["debug"]
 
 			section_paths = data["paths"]
 			path_to_ssh_keygen = section_paths["path_to_ssh_keygen"]
@@ -37,11 +43,13 @@ class config:
 			host = section_network["host"]
 			port = section_network["port"]
 			max_length_of_request = section_network["max_length_of_request"]
+			max_clock_skew_sec = section_network["max_clock_skew_sec"]
 
 			section_cert = data["cert"]
 			namespace = section_cert["namespace"]
 
 			return cls(
+				debug,
 				path_to_ssh_keygen,
 				path_to_ssh_ca,
 				path_to_allowed_signers,
@@ -50,6 +58,7 @@ class config:
 				host,
 				port,
 				max_length_of_request,
+				max_clock_skew_sec,
 				namespace
 				)
 
@@ -72,6 +81,9 @@ class config:
 
 	def __str__(self) -> str:
 		s = ''
+		s += '[general]\n'
+		s += f'debug = "{self.debug}"\n'
+		s += '\n'
 		s += '[paths]\n'
 		s += f'path_to_ssh_keygen = "{self.path_to_ssh_keygen}"\n'
 		s += f'path_to_ssh_ca = "{self.path_to_ssh_ca}"\n'
@@ -83,6 +95,7 @@ class config:
 		s += f'host = "{self.host}"\n'
 		s += f'port = {self.port}\n'
 		s += f'max_length_of_request = {self.max_length_of_request}\n'
+		s += f'max_clock_skew_sec = {self.max_clock_skew_sec}\n'
 		s += '\n'
 		s += '[cert]\n'
 		s += f'namespace = "{self.namespace}"\n'
@@ -95,4 +108,6 @@ def load_config() -> None:
 	the_config = config.from_toml("/etc/sdv/org/cert/config.toml")
 
 def get_config() -> config:
+# load_config is called early in executables; so we can assert this.
+	assert the_config is not None
 	return the_config

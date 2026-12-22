@@ -5,15 +5,15 @@ from pathlib import Path
 
 from typing import Final
 
-from ..common.protocol import (
+from sdv.org.cert.common.protocol import (
 	request_gen_certificate,
 	build_sdv_cert_id,
 	bytes_to_hex
 	)
-from ..common.exceptions import (
+from sdv.org.cert.common.exceptions import (
 	error_bad_public_key,
 	)
-from ..server.config import (
+from sdv.org.cert.server.config import (
 	get_config
 	)
 
@@ -43,8 +43,6 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 		tmp_dir_path = Path(tmp_dir_str)
 		path_to_sig = tmp_dir_path / "signature"
 		path_to_sig.write_bytes(signature)
-		with open(path_to_sig,"rb") as fin:
-			print("SIGNATURE:",bytes_to_hex(fin.read()))
 		cmd = [
 			get_config().path_to_ssh_keygen,
 			"-Y", "verify",
@@ -56,10 +54,11 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 		try:
 			result = subprocess.run(cmd,input=data,capture_output=True,check=True)
 		except Exception as e:
-			print("ERROR:",str(e))
-		return result.returncode == 0
-
-
+			raise
+# In case we get no exception from subprocess:
+		if result.returncode != 0:
+			raise RuntimeError(result.stderr.decode())
+		return True
 
 # Returns the certificate as string
 def sign(req: request_gen_certificate) -> str:
@@ -69,15 +68,17 @@ def sign(req: request_gen_certificate) -> str:
 		path_to_public_key = tmp_dir_path / "key.pub"
 		path_to_public_key.write_text(req.public_key + "\n", encoding="utf-8")
 # 2. Check key
-		result = subprocess.run([get_config().path_to_ssh_keygen,"-l","-f",str(path_to_public_key)])
-		if result.returncode != 0:
-			raise error_bad_public_key
+		result = subprocess.run([get_config().path_to_ssh_keygen,"-l","-f",str(path_to_public_key)],capture_output=True)
+# The result contains multiple lines? Then the key was not ok...
+		if result.returncode != 0 or (isinstance(result.stdout,bytes) and len(result.stdout.strip().splitlines()) != 1):
+			raise error_bad_public_key()
 # 3.1. Build command for signing
+# Allow clock skew.
 		cmd = [get_config().path_to_ssh_keygen,
 			"-q",
 			"-s", get_config().path_to_ssh_ca,
 			"-I", f"sdv_{build_sdv_cert_id(req)}",
-			"-V", f"+{req.validity_sec}s",
+			"-V", f"-{get_config().max_clock_skew_sec}s:+{req.validity_sec}s",
 			"-n", req.principal,
 			"-O", "clear",
 			]
@@ -86,7 +87,7 @@ def sign(req: request_gen_certificate) -> str:
 			cmd += ["-O",ext]
 		cmd.append(str(path_to_public_key))
 # 3.2 Sign key and read certificate
-		result = subprocess.run(cmd)
+		result = subprocess.run(cmd,capture_output=True)
 		path_to_cert = tmp_dir_path / "key-cert.pub"
 		cert = path_to_cert.read_text(encoding="utf-8")
 		return cert

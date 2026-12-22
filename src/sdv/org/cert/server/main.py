@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import sys, asyncio, ssl, json, subprocess, dataclasses
+import sys, asyncio, ssl, json, subprocess, dataclasses, time
 from pathlib import Path
 
-from ..common.protocol import (
+from sdv.org.cert.common.protocol import (
 	binary_header,
 	request_gen_certificate,
-	response_certificate
+	response_certificate,
+	status
 	)
-from ..common.exceptions import (
+from sdv.org.cert.common.exceptions import (
 	error_timestamp_out_of_bounds,
 	error_nonce_already_used,
 	error_request_too_long,
@@ -18,19 +19,25 @@ from ..common.exceptions import (
 	error_invalid_signature,
 	error_bad_magic_string,
 	)
-from ..server.sign import (
+from sdv.org.cert.server.sign import (
 	sign,
 	verify_data,
 	)
-from ..server.nonce import (
+from sdv.org.cert.server.nonce import (
 	nonce_cache,
 	)
-from ..server.config import (
+from sdv.org.cert.server.config import (
 	load_config,
 	get_config
 	)
 
-the_nonce_cache = nonce_cache(max_clock_skew_sec=30)
+the_nonce_cache = None
+def build_nonce_cache() -> None:
+	global the_nonce_cache
+	the_nonce_cache = nonce_cache(max_clock_skew_sec=get_config().max_clock_skew_sec)
+def get_nonce_cache() -> nonce_cache:
+	assert the_nonce_cache is not None
+	return the_nonce_cache
 
 def make_server_context() -> ssl.SSLContext:
 	context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -51,62 +58,73 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 # Receive header
 		hdr_bytes = await reader.readexactly(binary_header.SIZE)
 		hdr = binary_header.from_bytes(hdr_bytes)
-# Receive request
-		if hdr.length > get_config().max_length_of_request:
-			raise error_request_too_long()
-		req_bytes = await reader.readexactly(hdr.length)
-		req = request_gen_certificate.from_bytes(req_bytes)
-# Receive signature
-		if hdr.sig_length > get_config().max_length_of_request:
-			raise error_signature_too_long()
-		sig_bytes = await reader.readexactly(hdr.sig_length)
 # i. Check magic string
 		if hdr.magic != "REQ_CERT":
-			raise error_bad_magic_string()
+			raise error_bad_magic_string(("REQ_CERT",), hdr.magic)
+# Receive request
+		if hdr.length > get_config().max_length_of_request:
+			raise error_request_too_long(get_config().max_length_of_request,hdr.length)
+		req_bytes = await reader.readexactly(hdr.length)
+		req = request_gen_certificate.from_bytes(req_bytes)
+		req.validate()
+# Receive signature
+		if hdr.sig_length > get_config().max_length_of_request:
+			raise error_signature_too_long(get_config().max_length_of_request,hdr.sig_length)
+		sig_bytes = await reader.readexactly(hdr.sig_length)
 # ii. Check timestamp
-		if not the_nonce_cache.is_timestamp_valid(hdr.timestamp):
-			raise error_timestamp_out_of_bounds()
+		if not get_nonce_cache().is_timestamp_valid(hdr.timestamp):
+			raise error_timestamp_out_of_bounds(get_nonce_cache().max_clock_skew_sec,time.time())
 
 # iii. Verify signature for header with sig_length 0.
 		hdr = dataclasses.replace(hdr, sig_length=0)
 		ok = False
 		try:
-			print(hdr)
 			ok = await asyncio.to_thread(verify_data,hdr.to_bytes() + req_bytes, sig_bytes, req.account, get_config().namespace)
 		except subprocess.CalledProcessError as e:
-			print("sdv.org.cert.server.sign.verify_data: ", e.stderr.decode())
+			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data: ", e.stderr.decode())
 		except Exception as e:
-			print("sdv.org.cert.server.sign.verify_data: ", e.__class__, str(e))
+			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data: ", str(e.__class__), str(e))
 		if not ok:
-			raise error_invalid_signature()
-		print(f"Signature ok? {ok}")
+			raise error_invalid_signature("Invalid signature")
 
 # iv. Nonce check and update - AFTER verification!
-		if not the_nonce_cache.check_and_store(hdr.nonce, hdr.timestamp):
+		if not get_nonce_cache().check_and_store(hdr.nonce, hdr.timestamp):
       			raise error_nonce_already_used()
-
-# Genereate certificate
-		cert = sign(req)
-
+# Generate certificate
+		cert = await asyncio.to_thread(sign,req)
 # Build response
 		rsp = response_certificate(
-			certificate=cert
+			certificate=cert,
+			status=status.OK,
+			details=""
 			)
 # Build header
 		hdr = binary_header.create("RSP_CERT",0x00000000,len(rsp.to_bytes()),0)
-
-# Send header
-		writer.write(hdr.to_bytes())
-# Send response
-		writer.write(rsp.to_bytes())
-
-		await writer.drain()
 	except Exception as e:
-		print(e)
+# Build response
+		rsp = response_certificate(
+			certificate="",
+			status=status.ERROR,
+			details=str(e) if get_config().debug else "undisclosed"
+			)
+# Build header
+		hdr = binary_header.create("RSP_CERT",0x00000000,len(rsp.to_bytes()),0)
 	finally:
-		writer.close()
-		await writer.wait_closed()
-		print("server: connection closed")
+		try:
+# Client might have closed the connection.
+			if not writer.is_closing():
+# Send header
+				writer.write(hdr.to_bytes())
+# Send response
+				writer.write(rsp.to_bytes())
+			await writer.drain()
+		except Exception as e:
+# We cannot send any response so just log.
+			print(str(e))
+		finally:
+			writer.close()
+			await writer.wait_closed()
+			print("server: connection closed")
 
 async def main_async() -> None:
 # Server
@@ -123,6 +141,7 @@ async def main_async() -> None:
 def main() -> None:
 	load_config()
 	get_config().ensure_paths()
+	build_nonce_cache()
 	asyncio.run(main_async())
 
 if __name__ == "__main__":

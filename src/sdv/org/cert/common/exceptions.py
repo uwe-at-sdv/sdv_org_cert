@@ -1,39 +1,78 @@
+from __future__ import annotations
+import time
+from typing import Tuple
 
 class error_base(RuntimeError):
 	pass
 
 class error_bad_magic_string(error_base):
-	pass
+	def __init__(self,exp: Tuple[str], got: str):
+		self._exp = exp
+		self._got = got
+	def __str__(self) -> str:
+		return f"bad magic string; expected one of {{{' '.join(self._exp)}}}, got '{self._got}'."
 
 class error_bad_public_key(error_base):
-	pass
+	def __str__(self) -> str:
+		return "Bad public key"
+
+class error_public_key_too_small(error_base):
+	def __str__(self) -> str:
+		return "Public key too small"
+
+class error_integer_out_of_bounds(error_base):
+	def __init__(self,name: str, a: int, b: int):
+		self._name = name
+		self._a = a
+		self._b = b
+	def __str__(self) -> str:
+		return f"{self._name} out of bounds. Expect range {self._a} to {self._b}."
 
 class error_timestamp_out_of_bounds(error_base):
-	pass
+	def __init__(self,max_clock_skew_sec: float, now: float):
+		self._skew = max_clock_skew_sec
+		self._now = now
+	def __str__(self) -> str:
+		return f"Timestamp out of bounds. Server has time {self._now} right now. Please check client time, maximimum allowed skew is {self._skew} seconds."
 
 class error_nonce_already_used(error_base):
-	pass
+	def __str__(self) -> str:
+		return "Nonce already used"
 
 class error_request_too_long(error_base):
-	pass
+	def __init__(self,exp: int, got: int):
+		self._exp = exp
+		self._got = got
+	def __str__(self) -> str:
+		return f"Request too long; expected {self._exp}, got {self._got}."
 
 class error_signature_too_long(error_base):
-	pass
+	def __init__(self,exp: int, got: int):
+		self._exp = exp
+		self._got = got
+	def __str__(self) -> str:
+		return f"Signature too long; expected {self._exp}, got {self._got}."
 
 class error_invalid_signature(error_base):
-	pass
+	def __init__(self,*details: str):
+		self._details = details
+	def __str__(self) -> str:
+		return " ".join(self._details)
 
 class error_expect_identifier(error_base):
-	pass
+	def __init__(self,got: str):
+		self._got = got
+	def __str__(self) -> str:
+		return f"Expected identifier, got '{self._got}'."
 
 class error_path_is_not_regular_file(error_base):
-	def __init__(path: str):
+	def __init__(self,path: str):
 		self._path = path
 	def __str__(self) -> str:
 		return f"{self._path} is not regular file."
 
 class error_not_a_directory(error_base):
-	def __init__(path: str):
+	def __init__(self,path: str):
 		self._path = path
 	def __str__(self) -> str:
 		return f"{self._path} is not a directory."

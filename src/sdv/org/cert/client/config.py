@@ -3,7 +3,7 @@ from __future__ import annotations
 import os, stat, tomllib
 from pathlib import Path
 from dataclasses import dataclass
-from ..common.exceptions import (
+from sdv.org.cert.common.exceptions import (
 	error_path_is_not_regular_file,
 	error_not_a_directory,
 	)
@@ -73,5 +73,7 @@ def load_client_config() -> None:
 	the_client_config = config.from_toml(str(Path("~/.sdv_org_cert/config.toml").expanduser()))
 
 def get_client_config() -> config:
+# load_client_config is called early in executables; so we can assert this.
+	assert the_client_config is not None
 	return the_client_config
 
