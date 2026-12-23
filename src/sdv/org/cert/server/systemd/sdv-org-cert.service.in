@@ -13,6 +13,8 @@ ExecStart={executable} --config {config_path}
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 UMask=0077
+StateDirectory=sdv-org-cert
+StateDirectoryMode=0700
 KillSignal=SIGINT
 KillMode=mixed
 TimeoutStopSec=30

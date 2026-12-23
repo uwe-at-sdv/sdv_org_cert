@@ -52,11 +52,11 @@ def test_tls_server_stops_cleanly_with_systemd_signal(tmp_path):
 		'-keyout', str(key), '-out', str(cert), '-days', '1', '-subj', '/CN=localhost',
 		'-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True)
 	profiles = tmp_path / 'profiles.toml'
-	profiles.write_text('[profiles.test]\nallowed_accounts=["test"]\nallowed_principals=["test"]\nallowed_hosts=["test"]\nmax_validity_sec=600\n')
+	profiles.write_text('[profiles.test]\nallowed_accounts=["test"]\nallowed_principals=["test"]\nallowed_hosts=["test"]\nmax_validity_sec=600\nforce-command=""\n[profiles.test.extensions]\n')
 	registry = tmp_path / 'allowed_signers'
 	registry.write_text('')
 	config = tmp_path / 'config.toml'
-	paths = dict(path_to_ssh_keygen=shutil.which('ssh-keygen') or '/bin/true',
+	paths = dict(path_to_nonce_cache=str(tmp_path / "state/nonces.sqlite3"), path_to_ssh_keygen=shutil.which('ssh-keygen') or '/bin/true',
 		path_to_ssh_ca=str(key), path_to_allowed_signers=str(registry),
 		path_to_server_certificate_chain=str(cert), path_to_server_private_key=str(key),
 		path_to_profiles=str(profiles))

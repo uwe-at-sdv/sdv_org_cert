@@ -2,6 +2,7 @@
 debug = false
 
 [paths]
+path_to_nonce_cache = "/var/lib/sdv-org-cert/nonces.sqlite3"
 path_to_ssh_keygen = "/usr/bin/ssh-keygen"
 path_to_ssh_ca = "/etc/sdv/org/cert/ssh_user_ca"
 path_to_allowed_signers = "/etc/sdv/org/cert/allowed_signers"

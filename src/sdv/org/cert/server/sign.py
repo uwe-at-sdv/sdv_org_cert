@@ -49,7 +49,8 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 
 # In case we get no exception from subprocess:
 		if result.returncode != 0:
-			raise RuntimeError(result.stderr.decode())
+			msg = result.stderr.decode()
+			raise RuntimeError(msg if msg else "undisclosed")
 		return True
 
 # Returns the certificate as string
@@ -82,6 +83,10 @@ def sign(req: request_gen_certificate) -> str:
 
 		for ext in prf.enabled_extensions:
 			cmd += ["-O",ext]
+
+# Empty string means no command enforced.
+		if prf.force_command != "":
+			cmd += ["-O", f"force-command={prf.force_command}"]
 
 		cmd.append(str(path_to_public_key))
 # 3.2 Sign key and read certificate

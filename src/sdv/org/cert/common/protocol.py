@@ -85,6 +85,7 @@ class payload_base:
 
 @dataclass(frozen=True)
 class request_gen_certificate(payload_base):
+# Account is also the authenticated identity in allowed_signers (-Y verify -I).
 	account: str
 # The host (id) the certificate is created for, like e.g. neoguul.
 # We deliberately restrict this to the format of an identifier.

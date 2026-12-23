@@ -3,7 +3,7 @@
 Stand: 2026-12-23. Aufgabenliste nach Durchsicht des aktuellen Arbeitsbaums,
 inklusive der noch nicht eingecheckten Aenderungen. Der Buerotest war laut
 Rueckmeldung erfolgreich. Diese Liste betrifft den einfachen TLS-Server,
-nicht die fruehere Delivery-/Signer-Architektur. Noch keine Umsetzung der Punkte.
+nicht die fruehere Delivery-/Signer-Architektur. S1 und S2 sind umgesetzt und getestet.
 
 Reihenfolge: 1. Sicherheitsprobleme, 2. Robustheit, 3. Sonstiges.
 Jeder Punkt bekommt bei Umsetzung passende Tests; Tests sind nicht erst fuer
@@ -14,48 +14,68 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 * Vorhanden: TLS-Listener, signierte Requests, Profilautorisierung, Nonce-Cache,
   systemd-Unit, Installer und Konfigurations-Preflight.
-* `sign.py` verwendet inzwischen `prf.enabled_extensions` nach `-O clear`.
-  Der fruehere Befund 'alle Extensions werden immer aktiviert' ist erledigt.
-  Regressionstest und Dokumentationskorrektur fehlen noch.
-* Authentifizierung: `ssh-keygen -Y verify -I req.account` verknuepft den
-  angeforderten Account mit allowed_signers. Die fruehere Delivery-Luecke
-  'Client-ID nicht an Account gebunden' darf nicht auf diesen Server uebertragen
-  werden. Der neue Vertrag muss trotzdem mit getrennten Schluesseln getestet werden.
-* Aktuell: `pytest tests_cert`: 9 bestanden, 1 fehlgeschlagen. Die TLS-Service-
-  Fixture hat keinen extensions-Abschnitt, der Loader fordert ihn inzwischen.
-  Der Test scheitert vor dem Listenerstart, nicht wegen der Sandbox.
+* `sign.py` verwendet `prf.enabled_extensions` nach `-O clear` und setzt einen
+  nichtleeren force-command als Critical-Option. Regressionstests mit echten
+  Testzertifikaten sowie README und Beispielprofil sind jetzt vorhanden.
+* Authentifizierung verwendet wieder `ssh-keygen -Y verify -I req.account`.
+  Das separate signer-Feld in Request und Clientkonfiguration ist entfernt.
+  allowed_signers ordnet einem Account einen oder mehrere Schluessel zu;
+  die Profilautorisierung prueft danach Account, Principal und Zielhost.
+  Regressionstest mit echter Requestsignatur: der zugeordnete Account wird
+  akzeptiert, ein anderer Account erreicht die Zertifikatsausstellung nicht.
+* Aktuell: `pytest tests_cert`: 47 bestanden (Service-Listener ausserhalb der
+  Sandbox getestet). Die TLS-Service-Fixture entspricht jetzt den Pflichtfeldern.
 * `mypy`: keine Fehler in 11 Quelldateien. Das ist kein Ersatz fuer Laufzeit-
   und Verhaltenstests; insbesondere macht `cast()` keine Datenvalidierung.
 
 ## 1. Sicherheitsprobleme
 
-### S1 — force_command wirklich durchsetzen [konkreter Befund, zuerst]
+### S1 — force_command wirklich durchsetzen [erledigt, 2026-12-23]
 
-- [ ] `server/profiles.py` liest force_command ein; `server/sign.py` verwendet
-  diesen Wert bisher nicht. Ein so eingeschraenkt konfiguriertes Profil wird
-  deshalb mit weniger Einschraenkungen als beabsichtigt ausgestellt.
-- [ ] Die passende OpenSSH-Critical-Option aus der vertrauenswuerdigen Policy
-  setzen oder Profile mit force_command bis zur Unterstuetzung ablehnen.
-  Niemals eine konfigurierte Einschraenkung still ignorieren.
-- [ ] Abnahme: mit Test-CA ausgestelltes Zertifikat enthaelt exakt die gewollte
-  Critical-Option; ohne force_command wird keine solche Option hinzugefuegt.
-  Extensions enthalten ausschliesslich die im Profil aktivierten Optionen.
+- [x] TOML-Pflichtfeld heisst force-command; interner Wert force_command ist str
+  ohne Default. Leerstring bedeutet ausdruecklich keinen erzwungenen Befehl.
+  Fehlendes Feld, falsche Typen und unbekannte Profilfelder werden abgewiesen,
+  auch ein Tippfehler neben einem bereits vorhandenen korrekten Feld.
+- [x] Nichtleeren Befehl nach -O clear als einzelnes Argument
+  `-O force-command=...` uebergeben (bereits vom Benutzer eingebaut).
+- [x] Abnahme in tests_cert/test_profiles_signing.py: echte temporaere Test-CA
+  und separater Zielschluessel; ssh-keygen -L bestaetigt den exakten Befehl
+  einschliesslich Leerzeichen/Anfuehrungszeichen und dessen Fehlen bei Leerstring.
+  Leere, teilweise und vollstaendig aktivierte Extensionmenge sind geprueft;
+  explizit false gesetzte und ausgelassene Extensions werden nicht aktiviert.
+- [x] Pflichtfeld- und Tippfehlertests, Beispielprofil, README und Service-Fixture
+  aktualisiert. Gesamte tests_cert-Suite: 27 bestanden; mypy: 11 Dateien ohne Fehler.
 
-### S2 — Replay-Schutz bei Kapazitaetsgrenze und Neustart [konkreter Befund]
+### S2 — Replay-Schutz bei Kapazitaetsgrenze und Neustart [erledigt, 2026-12-23]
 
-- [ ] `server/nonce.py` verwirft bei vollem Cache den aeltesten Eintrag, auch
-  wenn er noch gueltig ist. Noch benoetigte Eintraege nicht vorzeitig verdraengen;
-  neue Anfragen bei erschoepfter Kapazitaet kontrolliert abweisen.
-- [ ] Der Cache ist nach jedem Server-Neustart leer. Entscheidung: atomarer
-  persistenter Replay-Speicher oder ausdruecklich definierte Startsperre fuer
-  Requests aus dem vorherigen Annahmefenster. Eine Startsperre braucht eine
-  belastbare Behandlung von Uhrkorrekturen und nach vorn datierten Requests.
-  Persistenz ist der bevorzugte, einfacher pruefbare Vertrag.
-- [ ] Zeitpruefung und Nonce-Reservierung bleiben nach erfolgreicher Signatur-
-  pruefung atomar. Bei Persistenz dessen Pfad/Rechte in Unit und Installer
-  einbeziehen; keine Nonces in eine unbeschraenkte Datei schreiben.
-- [ ] Abnahme: dieselbe Nonce kann im zugesagten Schutzfenster nur einmal
-  reserviert werden, auch bei Parallelitaet, vollem Speicher und Neustart.
+- [x] Pflichtfeld path_to_nonce_cache in [paths], absoluter Pfad. SQLite in
+  server/nonce.py ersetzt OrderedDict; Datei wird bei Neustart wiederverwendet.
+- [x] BEGIN IMMEDIATE serialisiert Zeitpruefung, Ablaufbereinigung, Duplikat- und
+  Kapazitaetspruefung sowie Einfuegen ueber Datenbankverbindungen hinweg.
+  Ein Lock schuetzt die einzelne Verbindung. Erfolg erst nach dauerhaftem
+  COMMIT (Rollback-Journal, synchronous=EXTRA); Fehler verhindern Ausstellung.
+- [x] Volle Kapazitaet lehnt neue Requests ab, statt gueltige Nonces zu entfernen.
+  Nur Requesttimestamps unterhalb der Annahmegrenze werden geloescht; SQLite
+  verwendet freie Seiten erneut. Defaultgrenze weiterhin 100000 Eintraege.
+- [x] Persistente, nur steigende min_timestamp-Grenze verhindert erneute Annahme
+  geloeschter Requests bei Uhr-Ruecksprung, Neustart oder groesserer Skew-Toleranz.
+  Eine falsch weit vorgestellte Uhr kann nach Korrektur Verfuegbarkeit begrenzen.
+- [x] Datenbankzugriffe im Workerthread nach erfolgreicher Signaturpruefung.
+  Shutdown und --check-config schliessen die Verbindung. Preflight initialisiert
+  bzw. prueft die Datenbank; defekte/leere vorhandene Dateien werden abgewiesen.
+- [x] StateDirectory=sdv-org-cert (0700), neue Datenbankdatei 0600, Beispielpfad
+  /var/lib/sdv-org-cert/nonces.sqlite3. Installer uebernimmt die Unit-Vorlage;
+  --force fuer bestehende Units erforderlich. Abweichende Pfade ausserhalb des
+  StateDirectory benoetigen bei systemd ein ReadWritePaths-Override (README).
+- [x] Tests: Neustart, Prozessende ohne close, Parallelitaet mit zwei Verbindungen,
+  Kapazitaet, exakte Zeitgrenze, Zukunftstimestamps, Clock-Rollback, Skew-Aenderung,
+  Commitfehler/Rollback, beschaedigte Datei, fehlender Metadatensatz, Symlinks,
+  Konfigurationspflicht und Requesthandler ohne Ausstellung bei Speicherfehler.
+  Gesamte tests_cert-Suite: 47 bestanden.
+- Betriebsvertrag: vertrauenswuerdiges lokales Dateisystem mit Dateisperren/fsync.
+  Datenbank nicht loeschen, zuruecksetzen oder durch ein altes Backup ersetzen.
+  Ein neuer Pfad verliert die Historie ebenso. Beim Wechsel vom alten RAM-Cache
+  dessen Requestfenster auslaufen lassen, da dessen Historie nicht migriert wird.
 
 ### S3 — Netzwerk- und Arbeitslast begrenzen [konkreter Befund]
 
@@ -112,6 +132,9 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 ### S6 — Bedeutung von target_host und Profilrechten klaeren [Entscheidung]
 
+- [x] Entscheidung: signer = account. Separates signer-Feld zurueckgenommen;
+  Signaturpruefung bindet die Identitaet wieder direkt an req.account.
+  Positiv-/Negativtest prueft diese Bindung im Requesthandler mit ssh-keygen.
 - [ ] `target_host` wird gegen allowed_hosts geprueft und im Zertifikat-Key-ID
   abgelegt. Im Ausstellercode wird daraus keine sonstige Zielhosteinschraenkung.
   Dokumentieren, ob es lediglich Auftragsmetadatum oder wirksame Zugriffsbeschraenkung
@@ -146,9 +169,8 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 ### R1 — Konfigurationsvertrag und Tests synchronisieren
 
-- [ ] Festlegen: extensions-Pflichttabelle oder fehlender Abschnitt gleich leere
-  Extensionmenge. Danach Loader, Beispiele und derzeit fehlschlagende Fixture
-  gemeinsam anpassen. Fehlende Tabelle niemals als 'alle erlaubt' behandeln.
+- [x] extensions ist eine Pflichttabelle, darf aber leer sein. Loader, Beispiele
+  und Service-Fixture entsprechen diesem Vertrag; Tests fuer fehlend/leer vorhanden.
 - [ ] Typen fuer alle TOML-Abschnitte und Profil-Tabellen pruefen; unbekannte
   Felder/Misspellings melden. Listeninhalte, Wildcards und leere Policies regeln.
 - [ ] Wertebereiche fuer Port, Paketlimit, Clock-Skew und neue Timeouts/Quoten;
@@ -239,9 +261,8 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 ### O2 — Dokumentation und Beispiele aktualisieren
 
-- [ ] README und Beispielkommentar behaupten noch, dass ALL_EXTENSIONS immer
-  aktiviert wird. Das ist seit der aktuellen Aenderung falsch; nur force_command
-  fehlt noch. Erledigte Punkte und verbleibende Einschraenkungen getrennt halten.
+- [x] Veraltete ALL_EXTENSIONS-/force_command-Aussagen in README und Beispiel
+  korrigiert; Pflichtfelder und deren Wirkung beschrieben.
 - [ ] Server-Konfiguration, Profiles/allowed_signers, TLS-Namen, Zeitzugriff,
   Rotation, Backup und Wiederherstellung sowie Dienstbenutzer dokumentieren.
 - [ ] Betriebsanleitung fuer lokale und Buero-Installation; Versionsnummer und
@@ -249,11 +270,11 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 ### O3 — Paket und Bestandspflege
 
-- [ ] Neues common/validation.py ist aktuell unversioniert und muss zusammen
+- [x] Neues common/validation.py ist aktuell unversioniert und muss zusammen
   mit seinen Importern ins Repository, damit die Installation aus Git funktioniert.
 - [ ] Typpruefung und tests_cert bleiben auf dem neuen Paket; alte Delivery-
   Vergleichsquellen bewusst getrennt halten. Alte Abhaengigkeiten aufraeumen.
-- [ ] Wheel-Inhalt/Entry-Points/Unit-Vorlage in CI pruefen; nach einer Installation
+- [brauche Hilfe] Wheel-Inhalt/Entry-Points/Unit-Vorlage in CI pruefen; nach einer Installation
   aus dem Wheel darf das Source-Checkout nicht fuer Imports benoetigt werden.
 
 ### O4 — Spaetere Funktionen ausdruecklich separat entscheiden
@@ -264,9 +285,10 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 ## Vorgeschlagene naechste Arbeitspakete
 
-1. S1 plus Profiltests, dabei R1-Fixture auf den beschlossenen Vertrag bringen.
+1. S1 plus Profiltests und R1-Fixture erledigt. Die Signer-/Account-Zuordnung
+   aus S6 ist durch Rueckkehr zu signer = account ebenfalls erledigt.
 2. S5/S7 und R1: Validierung, Konfigurationsgrenzen, sichere Fehlerantworten.
-3. S2: Replay-Vertrag entscheiden und implementieren.
+3. S2 erledigt: persistenter SQLite-Replay-Speicher samt Uhrkorrektur-Vertrag.
 4. S3: begrenzte Netzwerk-/Prozesslebenszyklen; R2/R3 direkt mitpruefen.
 5. S4 sowie Entscheidungen S6/S8 abschliessen.
 6. Verbleibende R-Punkte und danach O-Punkte abarbeiten.

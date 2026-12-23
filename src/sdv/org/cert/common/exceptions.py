@@ -20,6 +20,13 @@ class error_missing_node_in_config(error_base):
 	def __str__(self) -> str:
 		return f"File {self._path}, missing node in config: {self._missing}"
 
+class error_unknown_node_in_config(error_base):
+	def __init__(self, path: str, node: str):
+		self._path = path
+		self._node = node
+	def __str__(self) -> str:
+		return f"File {self._path}, unknown node in config: {self._node}"
+
 class error_type_mismatch_in_config(error_base):
 	def __init__(self,path: str, node: str, expected_type: str, got_value: Any):
 		self._path = path

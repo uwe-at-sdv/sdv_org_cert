@@ -1,10 +1,13 @@
 # Adapt identities to the office setup.
-# Current sign.py still enables ALL_EXTENSIONS regardless of this table.
+# Only extensions explicitly set to true are enabled.
 [profiles.full]
 allowed_accounts = ["alice"]
 allowed_principals = ["alice"]
 allowed_hosts = ["office-host"]
 max_validity_sec = 600
+# Required: empty string permits the client to choose its command/shell.
+# Otherwise, e.g. force-command = "/usr/local/bin/backup --receive"
+force-command = ""
 
 [profiles.full.extensions]
 permit-pty = true

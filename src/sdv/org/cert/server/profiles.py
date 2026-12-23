@@ -10,11 +10,13 @@ from sdv.org.cert.common.exceptions import (
 	error_unauthorized,
 	error_type_mismatch_in_config,
 	error_unknown_extension_in_config,
+	error_unknown_node_in_config,
 	)
 from sdv.org.cert.common.validation import (
 	require_list_of_str_in_config,
 	require_bool_in_config,
 	require_int_in_config,
+	require_str_in_config,
 	require_dict_in_config,
 	validate_identifier,
 	)
@@ -36,7 +38,7 @@ class profile:
 	allowed_hosts: frozenset[str]
 	max_validity_sec: int
 	enabled_extensions: tuple[str, ...]
-	force_command: str | None = None
+	force_command: str
 
 	def authorize(self, req: Any) -> None:
 		if "*" not in self.allowed_accounts and req.account not in self.allowed_accounts:
@@ -69,6 +71,13 @@ class profile_config:
 			
 			for name, prf in section_profiles.items():
 				validate_identifier(name)
+				prf = require_dict_in_config(path_to_toml, section_profiles, name)
+
+# Make dure no othe sections are present in the configuration.
+				for node in prf:
+					if node not in {"allowed_accounts", "allowed_principals", "allowed_hosts",
+						"max_validity_sec", "extensions", "force-command"}:
+						raise error_unknown_node_in_config(path_to_toml, f"profiles.{name}.{node}")
 
 				accounts = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_accounts"))
 				principals = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_principals"))
@@ -88,9 +97,7 @@ class profile_config:
 					if is_enabled:
 						enabled.append(ext_name)
 
-				force_cmd = prf.get("force_command")
-				if force_cmd is not None and not isinstance(force_cmd, str):
-					raise error_type_mismatch_in_config(path_to_toml,"force_command","str",force_cmd)
+				force_cmd = require_str_in_config(path_to_toml,prf,"force-command")
 
 				parsed[name] = profile(
 					name=name,

@@ -22,6 +22,7 @@ class config:
 	path_to_allowed_signers: str
 	path_to_server_certificate_chain: str
 	path_to_server_private_key: str
+	path_to_nonce_cache: str
 	path_to_profiles: str
 
 	host: str
@@ -45,6 +46,9 @@ class config:
 			path_to_allowed_signers = require_str_in_config(path_to_toml,section_paths,"path_to_allowed_signers")
 			path_to_server_certificate_chain = require_str_in_config(path_to_toml,section_paths,"path_to_server_certificate_chain")
 			path_to_server_private_key = require_str_in_config(path_to_toml,section_paths,"path_to_server_private_key")
+			path_to_nonce_cache = require_str_in_config(path_to_toml,section_paths,"path_to_nonce_cache")
+			if not Path(path_to_nonce_cache).is_absolute():
+				raise ValueError("path_to_nonce_cache must be absolute")
 			path_to_profiles = require_str_in_config(path_to_toml,section_paths,"path_to_profiles")
 
 			section_network = require_section_in_config(path_to_toml,data,"network")
@@ -63,6 +67,7 @@ class config:
 				path_to_allowed_signers,
 				path_to_server_certificate_chain,
 				path_to_server_private_key,
+				path_to_nonce_cache,
 				path_to_profiles,
 				host,
 				port,
@@ -100,6 +105,7 @@ class config:
 		s += f'path_to_allowed_signers = "{self.path_to_allowed_signers}"\n'
 		s += f'path_to_server_certificate_chain = "{self.path_to_server_certificate_chain}"\n'
 		s += f'path_to_server_private_key = "{self.path_to_server_private_key}"\n'
+		s += f'path_to_nonce_cache = "{self.path_to_nonce_cache}"\n'
 		s += f'path_to_profiles = "{self.path_to_profiles}"\n'
 		s += '\n'
 		s += '[network]\n'

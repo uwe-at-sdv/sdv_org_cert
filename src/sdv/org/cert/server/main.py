@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys, asyncio, ssl, json, subprocess, dataclasses, time
 import argparse
+import sqlite3
 from pathlib import Path
 
 from sdv.org.cert.common.protocol import (
@@ -40,10 +41,10 @@ from typing import (
 	cast,
 	)
 
-the_nonce_cache = None
+the_nonce_cache: nonce_cache | None = None
 def build_nonce_cache() -> None:
 	global the_nonce_cache
-	the_nonce_cache = nonce_cache(max_clock_skew_sec=get_config().max_clock_skew_sec)
+	the_nonce_cache = nonce_cache(get_config().path_to_nonce_cache, max_clock_skew_sec=get_config().max_clock_skew_sec)
 def get_nonce_cache() -> nonce_cache:
 	assert the_nonce_cache is not None
 	return the_nonce_cache
@@ -91,14 +92,15 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		try:
 			ok = await asyncio.to_thread(verify_data,hdr.to_bytes() + req_bytes, sig_bytes, req.account, get_config().namespace)
 		except subprocess.CalledProcessError as e:
-			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data: ", e.stderr.decode())
+			msg = e.stderr.decode()
+			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", msg if msg else "undisclosed")
 		except Exception as e:
-			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data: ", str(e.__class__), str(e))
+			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", str(e.__class__), str(e))
 		if not ok:
 			raise error_invalid_signature("Invalid signature")
 
 # iv. Nonce check and update - AFTER verification!
-		if not get_nonce_cache().check_and_store(hdr.nonce, hdr.timestamp):
+		if not await asyncio.to_thread(get_nonce_cache().check_and_store, hdr.nonce, hdr.timestamp):
       			raise error_nonce_already_used()
 
 # Authorize request and generate certificate
@@ -154,6 +156,7 @@ async def main_async() -> None:
 
 # Check config and run mainloop.
 def main(argv: list[str] | None = None) -> int:
+	global the_nonce_cache
 	parser = argparse.ArgumentParser(description="Run the SDV SSH certificate TLS server")
 	parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="server TOML configuration (default: %(default)s)")
 	parser.add_argument("--check-config", action="store_true", help="check configuration, files, profiles and TLS credentials without listening")
@@ -162,8 +165,9 @@ def main(argv: list[str] | None = None) -> int:
 		print(f"server: configuration {args.config}", flush=True)
 		load_config(args.config)
 		get_config().ensure_paths()
-		build_nonce_cache()
 		load_profile_config(get_config().path_to_profiles)
+		build_nonce_cache()
+		print(f"server: nonce database {get_config().path_to_nonce_cache}", flush=True)
 		if args.check_config:
 			make_server_context()
 			print("server: configuration is valid", flush=True)
@@ -172,9 +176,14 @@ def main(argv: list[str] | None = None) -> int:
 	except KeyboardInterrupt:
 		# systemd uses SIGINT so asyncio.Runner cancels and cleans up its tasks.
 		print("server: stopped", flush=True)
-	except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+	except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error) as exc:
 		print(f"server: failed: {exc}", file=sys.stderr, flush=True)
 		return 2
+	finally:
+		# asyncio.run() has waited for executor threads before we close SQLite.
+		if the_nonce_cache is not None:
+			the_nonce_cache.close()
+			the_nonce_cache = None
 	return 0
 
 if __name__ == "__main__":

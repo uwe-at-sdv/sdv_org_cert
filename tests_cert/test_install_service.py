@@ -11,6 +11,8 @@ def test_render_uses_current_server_and_escaped_paths():
 	assert 'KillSignal=SIGINT\n' in text
 	assert 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n' in text
 	assert 'RuntimeDirectory=' not in text
+	assert 'StateDirectory=sdv-org-cert\n' in text
+	assert 'StateDirectoryMode=0700\n' in text
 
 
 @pytest.mark.parametrize('path', [Path('relative'), Path('/etc/config\nExecStart=bad')])
