@@ -1,16 +1,40 @@
 from __future__ import annotations
 import time
-from typing import Tuple
+from typing import Any, Tuple
 
 class error_base(RuntimeError):
 	pass
 
 #----- Configuration ------------------------------------------#
 class error_missing_section_in_config(error_base):
-	def __init__(self,missing: str):
+	def __init__(self,path: str, missing: str):
+		self._path = path
 		self._missing = missing
-	def __str__(self):
-		return f"Missing section in config: {self._missing}"
+	def __str__(self) -> str:
+		return f"File {self._path}, missing section in config: {self._missing}"
+
+class error_missing_node_in_config(error_base):
+	def __init__(self,path: str, missing: str):
+		self._path = path
+		self._missing = missing
+	def __str__(self) -> str:
+		return f"File {self._path}, missing node in config: {self._missing}"
+
+class error_type_mismatch_in_config(error_base):
+	def __init__(self,path: str, node: str, expected_type: str, got_value: Any):
+		self._path = path
+		self._node = node
+		self._exp = expected_type
+		self._got = got_value
+	def __str__(self) -> str:
+		return f"File {self._path}, node {self._node}: expected object of type {self._exp}, got {str(self._got)}"
+
+class error_unknown_extension_in_config(error_base):
+	def __init__(self,path: str, ext: str):
+		self._path = path
+		self._ext = ext
+	def __str__(self) -> str:
+		return f"File {self._path}, unkown extension in config: {self._ext}"
 
 class error_expect_identifier(error_base):
 	def __init__(self,got: str):
@@ -44,7 +68,6 @@ class error_no_such_profile(error_base):
 	def __str__(self) -> str:
 		return f"No such profile: {self._profile}"
 	
-
 class error_integer_out_of_bounds(error_base):
 	def __init__(self,name: str, a: int, b: int):
 		self._name = name

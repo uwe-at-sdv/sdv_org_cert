@@ -3,6 +3,9 @@ from __future__ import annotations
 import os, stat, tomllib
 from pathlib import Path
 from dataclasses import dataclass
+from sdv.org.cert.common.validation import (
+	require_section_in_config,
+	)
 from sdv.org.cert.common.exceptions import (
 	error_path_is_not_regular_file,
 	error_not_a_directory,
@@ -24,7 +27,7 @@ class config:
 		with open(path_to_toml,"rb") as fin:
 			data = tomllib.load(fin)
 
-			section_paths = data["paths"]
+			section_paths =  require_section_in_config(path_to_toml,data,"paths")
 			path_to_root_certificate = cls.expand(section_paths["path_to_root_certificate"])
 			path_to_sign_key = cls.expand(section_paths["path_to_sign_key"])
 			dir_public_keys = cls.expand(section_paths["dir_public_keys"])

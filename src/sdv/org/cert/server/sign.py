@@ -21,17 +21,6 @@ from sdv.org.cert.server.profiles import (
 	get_profile_config
 	)
 
-#----- Constants and configuration ----------------------------#
-
-# Set of all possible extensions
-ALL_EXTENSIONS: Final = (
-	"permit-X11-forwarding",
-	"permit-agent-forwarding",
-	"permit-port-forwarding",
-	"permit-pty",
-	"permit-user-rc",
-	)
-
 def sign_data(data: bytes, path_to_sig_key: str, namespace: str) -> bytes:
 	cmd = [
 		get_config().path_to_ssh_keygen,
@@ -55,10 +44,9 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 			"-n", namespace,
 			"-s", str(path_to_sig),
 		        ]
-		try:
-			result = subprocess.run(cmd,input=data,capture_output=True,check=True)
-		except Exception as e:
-			raise
+
+		result = subprocess.run(cmd,input=data,capture_output=True,check=True)
+
 # In case we get no exception from subprocess:
 		if result.returncode != 0:
 			raise RuntimeError(result.stderr.decode())
@@ -68,7 +56,7 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 def sign(req: request_gen_certificate) -> str:
 	prf = get_profile_config().profiles.get(req.profile,None)
 	if prf is None:
-		raise error_no_such_profile(req.profile + " bla")
+		raise error_no_such_profile(req.profile)
 	prf.authorize(req)
 
 # 1. Write key to be certified to temporary file.
@@ -91,9 +79,10 @@ def sign(req: request_gen_certificate) -> str:
 			"-n", req.principal,
 			"-O", "clear",
 			]
-# Todo: restrict
-		for ext in ALL_EXTENSIONS:
+
+		for ext in prf.enabled_extensions:
 			cmd += ["-O",ext]
+
 		cmd.append(str(path_to_public_key))
 # 3.2 Sign key and read certificate
 		result = subprocess.run(cmd,capture_output=True)

@@ -8,8 +8,16 @@ from sdv.org.cert.common.exceptions import (
 	error_integer_out_of_bounds,
 	error_missing_section_in_config,
 	error_unauthorized,
+	error_type_mismatch_in_config,
+	error_unknown_extension_in_config,
 	)
-from sdv.org.cert.common.protocol import validate_identifier
+from sdv.org.cert.common.validation import (
+	require_list_of_str_in_config,
+	require_bool_in_config,
+	require_int_in_config,
+	require_dict_in_config,
+	validate_identifier,
+	)
 from typing import Any, Final
 
 KNOWN_EXTENSIONS: Final = (
@@ -55,37 +63,34 @@ class profile_config:
 # Mandatory section "[profiles]"
 			section_profiles = data.get("profiles")
 			if section_profiles is None:
-				raise error_missing_section_in_config("profiles")
+				raise error_missing_section_in_config(path_to_toml,"profiles")
 # Collect profiles here.
 			parsed: dict[str, profile] = {}
 			
 			for name, prf in section_profiles.items():
 				validate_identifier(name)
 
-				accounts = frozenset(prf["allowed_accounts"])
-				principals = frozenset(prf["allowed_principals"])
+				accounts = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_accounts"))
+				principals = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_principals"))
+				hosts = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_hosts"))
 
-				hosts = frozenset(prf["allowed_hosts"])
-				max_validity_sec = int(prf["max_validity_sec"])
+				max_validity_sec = int(require_int_in_config(path_to_toml,prf,"max_validity_sec"))
 				if not 10 <= max_validity_sec <= 365 * 24 * 60 * 60:
 					raise error_integer_out_of_bounds("validity_sec",10,365 * 24 * 60 * 60)
 
-				subsection_extensions = prf.get("extensions", {})
-				if not isinstance(subsection_extensions, dict):
-					raise ValueError(f"Profile '{name}': [extensions] must be a table")
+				subsection_extensions = require_dict_in_config(path_to_toml,prf,"extensions")
 
 				enabled: list[str] = []
-				for ext_name, is_enabled in subsection_extensions.items():
+				for ext_name in subsection_extensions:
+					is_enabled = require_bool_in_config(path_to_toml,subsection_extensions,ext_name)
 					if ext_name not in KNOWN_EXTENSIONS:
-						raise ValueError(f"Profile '{name}': unknown extension '{ext_name}'")
-					if not isinstance(is_enabled, bool):
-						raise ValueError(f"Profile '{name}': extension '{ext_name}' must be boolean")
+						raise error_unknown_extension_in_config(path_to_toml,ext_name)
 					if is_enabled:
 						enabled.append(ext_name)
 
 				force_cmd = prf.get("force_command")
 				if force_cmd is not None and not isinstance(force_cmd, str):
-					raise ValueError(f"Profile '{name}': force_command must be a string")
+					raise error_type_mismatch_in_config(path_to_toml,"force_command","str",force_cmd)
 
 				parsed[name] = profile(
 					name=name,

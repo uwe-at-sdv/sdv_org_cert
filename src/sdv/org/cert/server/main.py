@@ -36,6 +36,9 @@ from sdv.org.cert.server.profiles import (
 	load_profile_config,
 	get_profile_config
 	)
+from typing import (
+	cast,
+	)
 
 the_nonce_cache = None
 def build_nonce_cache() -> None:
@@ -72,7 +75,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		if hdr.length > get_config().max_length_of_request:
 			raise error_request_too_long(get_config().max_length_of_request,hdr.length)
 		req_bytes = await reader.readexactly(hdr.length)
-		req = request_gen_certificate.from_bytes(req_bytes)
+		req = cast(request_gen_certificate,request_gen_certificate.from_bytes(req_bytes))
 		req.validate()
 # Receive signature
 		if hdr.sig_length > get_config().max_length_of_request:
@@ -98,7 +101,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		if not get_nonce_cache().check_and_store(hdr.nonce, hdr.timestamp):
       			raise error_nonce_already_used()
 
-# Generate certificate
+# Authorize request and generate certificate
 		cert = await asyncio.to_thread(sign,req)
 # Build response
 		rsp = response_certificate(

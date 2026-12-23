@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import re, json, struct, time, secrets, base64, binascii
+import json, struct, time, secrets, base64, binascii
 from dataclasses import dataclass
 from enum import StrEnum
 from .exceptions import (
@@ -9,23 +9,14 @@ from .exceptions import (
 	error_public_key_too_small,
 	error_bad_public_key
 	)
-from typing import Any, Final, TypeAlias
-
-
-#----- Constants ----------------------------------------------#
-RE_IDENTIFIER_COMPILED: Final = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z")
-ALLOWED_KEY_TYPES: tuple[str, ...] = (
-# Modern (Ed25519 + FIDO2/YubiKey)
-	"ssh-ed25519",
-	"sk-ssh-ed25519@openssh.com",
-# ECDSA (NIST-Curves + FIDO2/YubiKey)
-	"ecdsa-sha2-nistp256",
-	"ecdsa-sha2-nistp384",
-	"ecdsa-sha2-nistp521",
-	"sk-ecdsa-sha2-nistp256@openssh.com",
-# Old school
-	"ssh-rsa",
+from .validation import (
+	ALLOWED_KEY_TYPES,
+	validate_string,
+	validate_int,
+	validate_identifier,
+	get_rsa_key_bits,
 	)
+from typing import TypeAlias
 
 #----- Types --------------------------------------------------#
 JSON: TypeAlias = dict[str, object]
@@ -39,47 +30,6 @@ def build_sdv_cert_id(req: request_gen_certificate) -> str:
 
 def bytes_to_hex(b: bytes) -> str:
 	return ''.join([hex(int(c)).replace("x","0")[-2:] for c in b])
-
-# From Gemini.
-def get_rsa_key_bits(base64_blob: str) -> int:
-	try:
-		raw = base64.b64decode(base64_blob, validate=True)
-		offset = 0
-
-# 1. Skip key-type
-		(key_type_len,) = struct.unpack_from(">I", raw, offset)
-		offset += 4 + key_type_len
-
-# 2. Skip exponent e
-		(exp_len,) = struct.unpack_from(">I", raw, offset)
-		offset += 4 + exp_len
-
-# 3. Read modulus n
-		(mod_len,) = struct.unpack_from(">I", raw, offset)
-		offset += 4
-		modulus = raw[offset : offset + mod_len]
-		if len(modulus) != mod_len:
-			raise error_bad_public_key()
-
-		modulus = modulus.lstrip(b"\x00")
-		return len(modulus) * 8
-	except (binascii.Error, struct.error):
-		raise error_bad_public_key()
-
-#----- Validation ---------------------------------------------#
-def validate_string(value: object) -> str:
-	assert isinstance(value, str)
-	return value
-
-def validate_int(value: object) -> int:
-	assert isinstance(value, int)
-	return value
-
-def validate_identifier(obj: Any) -> str:
-	result = validate_string(obj)
-	if not RE_IDENTIFIER_COMPILED.fullmatch(result):
-		raise error_expect_identifier(result)
-	return result
 
 #----- Protocol classes ---------------------------------------#
 
@@ -121,7 +71,8 @@ class payload_base:
 	def to_json_object(self) -> JSON:
 		raise NotImplementedError("to_json_object")
 
-	def from_json_object(self) -> "payload_base":
+	@classmethod
+	def from_json_object(cls, obj: JSON) -> "payload_base":
 		raise NotImplementedError("from_json_object")
 
 	def to_bytes(self) -> bytes:
@@ -155,7 +106,7 @@ class request_gen_certificate(payload_base):
 			}
 
 	@classmethod
-	def from_json_object(cls, obj: JSON) -> request_gen_certificate: # type: ignore [override]
+	def from_json_object(cls, obj: JSON) -> request_gen_certificate:
 		return cls(
 			account=validate_identifier(obj["account"]),
 			target_host=validate_identifier(obj["target_host"]),
@@ -213,7 +164,7 @@ class response_certificate(payload_base):
 			}
 
 	@classmethod
-	def from_json_object(cls, obj: JSON) -> response_certificate: # type: ignore [override]
+	def from_json_object(cls, obj: JSON) -> response_certificate:
 		return cls(
 			certificate=validate_string(obj["certificate"]),
 			status=validate_identifier(obj["status"]),

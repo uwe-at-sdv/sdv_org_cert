@@ -3,6 +3,12 @@ from __future__ import annotations
 import os, stat, tomllib
 from pathlib import Path
 from dataclasses import dataclass
+from sdv.org.cert.common.validation import (
+	require_bool_in_config,
+	require_int_in_config,
+	require_str_in_config,
+	require_section_in_config,
+	)
 from sdv.org.cert.common.exceptions import (
 	error_path_is_not_regular_file,
 	)
@@ -30,25 +36,25 @@ class config:
 		with open(path_to_toml,"rb") as fin:
 			data = tomllib.load(fin)
 
-			section_general = data["general"]
+			section_general = require_section_in_config(path_to_toml,data,"general")
 			debug = section_general["debug"]
 
-			section_paths = data["paths"]
-			path_to_ssh_keygen = section_paths["path_to_ssh_keygen"]
-			path_to_ssh_ca = section_paths["path_to_ssh_ca"]
-			path_to_allowed_signers = section_paths["path_to_allowed_signers"]
-			path_to_server_certificate_chain = section_paths["path_to_server_certificate_chain"]
-			path_to_server_private_key = section_paths["path_to_server_private_key"]
-			path_to_profiles = section_paths["path_to_profiles"]
+			section_paths = require_section_in_config(path_to_toml,data,"paths")
+			path_to_ssh_keygen = require_str_in_config(path_to_toml,section_paths,"path_to_ssh_keygen")
+			path_to_ssh_ca = require_str_in_config(path_to_toml,section_paths,"path_to_ssh_ca")
+			path_to_allowed_signers = require_str_in_config(path_to_toml,section_paths,"path_to_allowed_signers")
+			path_to_server_certificate_chain = require_str_in_config(path_to_toml,section_paths,"path_to_server_certificate_chain")
+			path_to_server_private_key = require_str_in_config(path_to_toml,section_paths,"path_to_server_private_key")
+			path_to_profiles = require_str_in_config(path_to_toml,section_paths,"path_to_profiles")
 
-			section_network = data["network"]
-			host = section_network["host"]
-			port = section_network["port"]
-			max_length_of_request = section_network["max_length_of_request"]
-			max_clock_skew_sec = section_network["max_clock_skew_sec"]
+			section_network = require_section_in_config(path_to_toml,data,"network")
+			host = require_str_in_config(path_to_toml,section_network,"host")
+			port = require_int_in_config(path_to_toml,section_network,"port")
+			max_length_of_request = require_int_in_config(path_to_toml,section_network,"max_length_of_request")
+			max_clock_skew_sec = require_int_in_config(path_to_toml,section_network,"max_clock_skew_sec")
 
-			section_cert = data["cert"]
-			namespace = section_cert["namespace"]
+			section_cert = require_section_in_config(path_to_toml,data,"cert")
+			namespace = require_str_in_config(path_to_toml,section_cert,"namespace")
 
 			return cls(
 				debug,

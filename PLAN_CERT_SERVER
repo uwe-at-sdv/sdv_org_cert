@@ -1,0 +1,277 @@
+# Serverseite sdv.org.cert fertigstellen
+
+Stand: 2026-12-23. Aufgabenliste nach Durchsicht des aktuellen Arbeitsbaums,
+inklusive der noch nicht eingecheckten Aenderungen. Der Buerotest war laut
+Rueckmeldung erfolgreich. Diese Liste betrifft den einfachen TLS-Server,
+nicht die fruehere Delivery-/Signer-Architektur. Noch keine Umsetzung der Punkte.
+
+Reihenfolge: 1. Sicherheitsprobleme, 2. Robustheit, 3. Sonstiges.
+Jeder Punkt bekommt bei Umsetzung passende Tests; Tests sind nicht erst fuer
+den dritten Durchgang vorgesehen. 'Entscheidung' bezeichnet einen noch offenen
+Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
+
+## Aktueller Ausgangspunkt
+
+* Vorhanden: TLS-Listener, signierte Requests, Profilautorisierung, Nonce-Cache,
+  systemd-Unit, Installer und Konfigurations-Preflight.
+* `sign.py` verwendet inzwischen `prf.enabled_extensions` nach `-O clear`.
+  Der fruehere Befund 'alle Extensions werden immer aktiviert' ist erledigt.
+  Regressionstest und Dokumentationskorrektur fehlen noch.
+* Authentifizierung: `ssh-keygen -Y verify -I req.account` verknuepft den
+  angeforderten Account mit allowed_signers. Die fruehere Delivery-Luecke
+  'Client-ID nicht an Account gebunden' darf nicht auf diesen Server uebertragen
+  werden. Der neue Vertrag muss trotzdem mit getrennten Schluesseln getestet werden.
+* Aktuell: `pytest tests_cert`: 9 bestanden, 1 fehlgeschlagen. Die TLS-Service-
+  Fixture hat keinen extensions-Abschnitt, der Loader fordert ihn inzwischen.
+  Der Test scheitert vor dem Listenerstart, nicht wegen der Sandbox.
+* `mypy`: keine Fehler in 11 Quelldateien. Das ist kein Ersatz fuer Laufzeit-
+  und Verhaltenstests; insbesondere macht `cast()` keine Datenvalidierung.
+
+## 1. Sicherheitsprobleme
+
+### S1 — force_command wirklich durchsetzen [konkreter Befund, zuerst]
+
+- [ ] `server/profiles.py` liest force_command ein; `server/sign.py` verwendet
+  diesen Wert bisher nicht. Ein so eingeschraenkt konfiguriertes Profil wird
+  deshalb mit weniger Einschraenkungen als beabsichtigt ausgestellt.
+- [ ] Die passende OpenSSH-Critical-Option aus der vertrauenswuerdigen Policy
+  setzen oder Profile mit force_command bis zur Unterstuetzung ablehnen.
+  Niemals eine konfigurierte Einschraenkung still ignorieren.
+- [ ] Abnahme: mit Test-CA ausgestelltes Zertifikat enthaelt exakt die gewollte
+  Critical-Option; ohne force_command wird keine solche Option hinzugefuegt.
+  Extensions enthalten ausschliesslich die im Profil aktivierten Optionen.
+
+### S2 — Replay-Schutz bei Kapazitaetsgrenze und Neustart [konkreter Befund]
+
+- [ ] `server/nonce.py` verwirft bei vollem Cache den aeltesten Eintrag, auch
+  wenn er noch gueltig ist. Noch benoetigte Eintraege nicht vorzeitig verdraengen;
+  neue Anfragen bei erschoepfter Kapazitaet kontrolliert abweisen.
+- [ ] Der Cache ist nach jedem Server-Neustart leer. Entscheidung: atomarer
+  persistenter Replay-Speicher oder ausdruecklich definierte Startsperre fuer
+  Requests aus dem vorherigen Annahmefenster. Eine Startsperre braucht eine
+  belastbare Behandlung von Uhrkorrekturen und nach vorn datierten Requests.
+  Persistenz ist der bevorzugte, einfacher pruefbare Vertrag.
+- [ ] Zeitpruefung und Nonce-Reservierung bleiben nach erfolgreicher Signatur-
+  pruefung atomar. Bei Persistenz dessen Pfad/Rechte in Unit und Installer
+  einbeziehen; keine Nonces in eine unbeschraenkte Datei schreiben.
+- [ ] Abnahme: dieselbe Nonce kann im zugesagten Schutzfenster nur einmal
+  reserviert werden, auch bei Parallelitaet, vollem Speicher und Neustart.
+
+### S3 — Netzwerk- und Arbeitslast begrenzen [konkreter Befund]
+
+- [ ] `server/main.py`: readexactly() fuer Header, Payload und Signatur sowie
+  writer.drain() haben bisher keine Anwendungsfristen. Explizite Fristen fuer
+  diese Schritte und eine Gesamtfrist je Request vorsehen.
+- [ ] TLS-Handshake-/Shutdown-Fristen ausdruecklich konfigurieren; hier bestehen
+  Bibliotheksdefaults, sie sind nicht mit fehlenden Payload-Fristen gleichzusetzen.
+- [ ] Aktive Verbindungen, wartende Anfragen und parallele Verifikations-/
+  Signierprozesse begrenzen. Die begrenzte Threadzahl von asyncio.to_thread()
+  allein begrenzt dessen wartende Arbeitsmenge nicht.
+- [ ] Vor aufwendiger Verifikation Kapazitaet reservieren; nach Authentifizierung
+  zusaetzlich pro Account begrenzen. Definierte BUSY-Antwort bzw. fruehes Schliessen.
+- [ ] `server/sign.py`: serverseitige subprocess.run()-Aufrufe brauchen Timeouts,
+  nichtinteraktive stdin-Behandlung und begrenzte Diagnoseausgaben. Ein Timeout
+  des asyncio-Wartens beendet den weiterlaufenden Thread/Prozess nicht automatisch.
+- [ ] Abnahme: langsame/unvollstaendige Clients und haengende Test-Unterprozesse
+  werden begrenzt beendet; andere Clients und Shutdown bleiben bedienbar.
+
+### S4 — Vertrauenswuerdige Konfiguration und Schluesseldateien [konkreter Befund]
+
+- [ ] `server/config.py:ensure_paths()` prueft den Dateityp und O_NOFOLLOW beim
+  letzten Pfadsegment, aber weder Eigentuemer noch Schreib-/Leserechte oder
+  vertrauenswuerdige Elternverzeichnisse. config.toml wird direkt geoeffnet.
+- [ ] Festlegen und pruefen: absolute Pfade; Konfiguration, Profile, Registry,
+  Programm und Elternverzeichnisse nicht durch unprivilegierte Benutzer
+  veraenderbar; SSH-CA-/TLS-Privatschluessel nur fuer berechtigte Identitaeten lesbar.
+- [ ] config/profiles ueber den geprueften offenen Deskriptor laden. Spaetere
+  Pfadzugriffe durch OpenSSH/SSL ebenfalls in vertrauenswuerdigen Verzeichnissen
+  halten. Ein einmaliges Pruefen/Schliessen verhindert keinen spaeteren Austausch.
+- [ ] Symlink-/Rotation-Konzept fuer TLS-Dateien explizit festlegen, damit sichere
+  Erneuerung moeglich bleibt. Nicht pauschal behaupten, alle Pfade seien bereits
+  gegen Symlinks geschuetzt: Elternkomponenten werden bisher verfolgt.
+- [ ] Abnahme: unsichere Konfiguration wird vor dem Listen abgewiesen; sichere
+  Testdateien mit definiertem Eigentuemer sind pruefbar, ohne CI als Root zu betreiben.
+
+### S5 — Request- und Header-Validierung eindeutig machen [konkreter Befund]
+
+- [ ] `common/validation.py` verwendet assert fuer externe String-/Int-Typen.
+  Durch explizite Exceptions ersetzen, die auch unter python -O aktiv bleiben.
+  bool nicht als int akzeptieren.
+- [ ] `common/protocol.py`: JSON-Objekt und exakte Felder verlangen; doppelte
+  Schluessel, nicht endliche Zahlen und unbekannte Felder bewusst behandeln.
+- [ ] `server/main.py` prueft Header-Magic, aber nicht die Protokollversion.
+  Unterstuetzte Version explizit festlegen; andere Versionen ablehnen.
+- [ ] Payload- und Signaturlaenge direkt nach dem Header validieren, mit
+  getrennten Grenzen, Untergrenzen und Gesamtbudget vor weiteren Reads.
+- [ ] Public-Key-Validierung konsistent mit OpenSSH halten: Typangabe und
+  eingebetteter Typ, genau ein Schluessel, saubere Struktur und Mindestgroesse.
+  Die aktuelle RSA-Laengenfunktion zaehlt Bytes * 8 statt der exakten Bitlaenge;
+  hier funktionale Parser-/Grenztests, keine Untersuchung der Algorithmenstaerke.
+- [ ] Abnahme: normale und optimierte Python-Ausfuehrung lehnen dieselben
+  ungueltigen Inputs ab; ungueltige Anfragen erreichen den Signierbackend nicht.
+
+### S6 — Bedeutung von target_host und Profilrechten klaeren [Entscheidung]
+
+- [ ] `target_host` wird gegen allowed_hosts geprueft und im Zertifikat-Key-ID
+  abgelegt. Im Ausstellercode wird daraus keine sonstige Zielhosteinschraenkung.
+  Dokumentieren, ob es lediglich Auftragsmetadatum oder wirksame Zugriffsbeschraenkung
+  sein soll. Fuer Letzteres muss die Zielsystem-Konfiguration dies durchsetzen.
+- [ ] Innerhalb eines Profils sind Accounts, Principals und Hosts jeweils Listen;
+  die Policy erlaubt deren Kombinationen. Klaeren, ob dieses Kreuzprodukt
+  gewollt ist oder Account-spezifische Zuordnungen notwendig sind.
+- [ ] Abnahme mit fachlichen Positiv-/Negativfaellen fuer die gewuenschten Rechte;
+  keine Sicherheitszusage allein aus einem sprechenden Zertifikatsnamen ableiten.
+
+### S7 — Interne Fehler nicht zum Client durchreichen [konkreter Befund]
+
+- [ ] `server/main.py` liefert bei debug=True str(exception), teilweise inklusive
+  OpenSSH-stderr, an den Client. Serverdiagnostik und oeffentliche Fehler trennen.
+- [ ] `config.py` liest debug noch ohne require_bool_in_config(); falsche Typen
+  koennen unerwartet als wahr gelten. Strikt validieren.
+- [ ] Abnahme: volle Diagnose bleibt lokal; Remoteantworten enthalten stabile
+  Fehlercodes und begrenzte Meldungen, keine internen Pfade oder Stacktraces.
+
+### S8 — Rechte des Netzwerkdienstes reduzieren [Entscheidung]
+
+- [ ] Die Unit fuehrt den TLS-Listener als Root aus. Pruefen, ob ein dedizierter
+  Dienstbenutzer mit Leserechten auf genau seine CA-/TLS-Dateien ausreicht.
+  Fuer den konfigurierten hohen Port ist Root technisch nicht erforderlich.
+- [ ] Rechte und Installation passend umsetzen; verbleibende systemd-Rechte
+  begrenzen. Eine erneute Trennung in Delivery/Signer ist damit nicht automatisch
+  beschlossen, sondern eine spaetere Vergleichsoption.
+- [ ] Abnahme: Listen, Pruefen, Signieren und Stoppen funktionieren unter den
+  beschlossenen Rechten; andere Konten koennen die privaten Dateien nicht lesen.
+
+## 2. Robustheit
+
+### R1 — Konfigurationsvertrag und Tests synchronisieren
+
+- [ ] Festlegen: extensions-Pflichttabelle oder fehlender Abschnitt gleich leere
+  Extensionmenge. Danach Loader, Beispiele und derzeit fehlschlagende Fixture
+  gemeinsam anpassen. Fehlende Tabelle niemals als 'alle erlaubt' behandeln.
+- [ ] Typen fuer alle TOML-Abschnitte und Profil-Tabellen pruefen; unbekannte
+  Felder/Misspellings melden. Listeninhalte, Wildcards und leere Policies regeln.
+- [ ] Wertebereiche fuer Port, Paketlimit, Clock-Skew und neue Timeouts/Quoten;
+  nichtleerer Namespace, sinnvolle Hostangabe, absolute/existierende Pfade.
+- [ ] Abnahme: falsche Konfiguration hat eine verstaendliche Feld-/Dateiangabe,
+  Exitstatus ungleich null und keinen Listener.
+
+### R2 — Fehler im Signierprozess korrekt behandeln
+
+- [ ] `sign.py` prueft nach dem eigentlichen Signieraufruf den returncode nicht,
+  sondern liest direkt key-cert.pub. Fehlerstatus zuerst behandeln; stderr nur
+  lokal und begrenzt, fehlende/leere Ausgabe eindeutig melden.
+- [ ] Rueckgabe als erwartetes User-Zertifikat plausibilisieren. Erfolgsantwort
+  nur bei erfolgreichem Backend und vollstaendiger Ausgabe.
+- [ ] Keine interaktive Passphrase-Abfrage im Dienst; verschluesselte CA bzw.
+  Hardware-CA nur nach ausdruecklich unterstuetztem Betriebskonzept.
+- [ ] Tests: fehlendes Programm, falsche CA, Timeout, nichtnull Exitstatus,
+  fehlende Ausgabe und korrektes Zertifikat mit dem aktuellen Profil.
+
+### R3 — Shutdown mit aktiven Clients und Unterprozessen
+
+- [ ] Bisher funktioniert SIGINT ueber asyncio.Runner; Unit hat 30 s Stopfrist.
+  Vertrag fuer aktive Requests: abarbeiten oder abbrechen? Cancellation eines
+  to_thread()-Awaiters haelt den eigentlichen Signieraufruf nicht an.
+- [ ] Aktive Tasks/Prozesse erfassen, neue Annahmen stoppen, begrenzt drainen bzw.
+  abbrechen; TLS-Writer und Tempverzeichnisse sauber schliessen.
+- [ ] SIGTERM-Verhalten ausserhalb dieser Unit explizit definieren.
+- [ ] Tests: idle, unvollstaendiger TLS-Request, laufende Verifikation, laufende
+  Signierung und Client-Abbruch; keine verwaisten Prozesse oder haengender Exit.
+
+### R4 — Ergebnisverlust und Retry-Vertrag festlegen [Entscheidung]
+
+- [ ] Die Nonce wird vor der Signierung verbraucht. Fehler oder verlorene Antwort
+  koennen daher zu unklarem Clientergebnis fuehren; derselbe Request ist gesperrt.
+- [ ] Fuer die einfache Loesung zunaechst ausdruecklich dokumentieren: neuer
+  Versuch mit neuer Nonce kann ein weiteres Zertifikat ausstellen. Alternativ
+  bounded Result-Cache/Idempotenz definieren; nicht still Delivery nachbauen.
+- [ ] Abnahme: Tests beschreiben Nonce-Verbrauch bei Policy-Denial, Signierfehler,
+  Timeout und verlorenem Reply; Fehlercodes erlauben eine bewusste Cliententscheidung.
+
+### R5 — Wire-Format und Antworten stabilisieren
+
+- [ ] `binary_header.create()` erzeugt SIZE Noncebytes (44), das Format hat nur
+  16 Bytes und schneidet ab. Explizite NONCE_SIZE=16 und Roundtrip-Tests.
+- [ ] Wire-Version, Little-Endian-Layout, Laengen, Signaturabdeckung und
+  Responsekorrelation als Vertrag dokumentieren; Aenderungen versionieren.
+- [ ] Fehlerkategorien und Hoechstgroesse der Response definieren. EOF,
+  defektes JSON und Verbindungsreset kontrolliert bearbeiten.
+- [ ] Bekannte Eingabefehler separat behandeln; unerwartete interne Fehler
+  serverseitig diagnostizieren statt sie nur als Remote-ERROR zu verstecken.
+
+### R6 — Betriebsdiagnostik und Reload
+
+- [ ] Standard-logging statt print, mit Zeitpunkt, Schweregrad, Peer,
+  authentifiziertem Account/Profil und Ergebnis. Keine Schluessel, Signaturen
+  oder kompletten Requests loggen; fremde Meldungsteile sicher darstellen.
+- [ ] Readiness mit tatsaechlich gebundenen Adressen aus server.sockets melden,
+  insbesondere bei Port 0; Type=exec ist keine Anwendungsbereitschaft.
+- [ ] Festlegen, welche Dateien bei Neustart bzw. je Request gelesen werden:
+  Config/Profile und TLS sind momentan geladen, allowed_signers wird erneut von
+  OpenSSH gelesen. Rotation/Policywechsel konsistent dokumentieren oder atomaren
+  Reload implementieren; pro Request ein konsistenter Konfigurationssnapshot.
+
+### R7 — Funktionale Integrationstests ausbauen
+
+- [ ] Der jetzige TLS-Test prueft Start/Stop, aber keinen vollstaendigen
+  Zertifikatsauftrag ueber eine verifizierte TLS-Verbindung.
+- [ ] Echte temporaere TLS- und SSH-Test-CA, autorisierter Auth-Schluessel und
+  davon verschiedener Zielschluessel: Request, Antwort, Profil und Zertifikat pruefen.
+- [ ] Negative Faelle fuer Signatur/Account, Profil/Principal/Host, Laufzeit,
+  Fristen, Replay und volle Kapazitaet; keine produktiven Schluessel in CI.
+- [ ] Installer-Preflight, Service-Start/Stop und Installation aus einem frischen
+  Wheel weiterhin abdecken. Der funktionierende Buerotest ist wertvolle
+  Integrationsevidenz, ersetzt aber diese reproduzierbaren Tests nicht.
+
+## 3. Sonstiges
+
+### O1 — Typen und Codebereinigung
+
+- [x] require_list_of_str_in_config() liefert zur Laufzeit eine Liste, ist aber
+  als str annotiert und castet auf str. Korrekt list[str] zurueckgeben.
+- [x] payload_base.from_json_object() einheitlich als Klassenmethode typisieren;
+  noetige casts/override-Ignores reduzieren. profile.authorize() konkret typisieren.
+- [teilweise] Unbenutzte Imports, ALL_EXTENSIONS, redundantes except/raise, den Zusatz
+  ' bla' in error_no_such_profile und veraltete Kommentare bereinigen.
+- [brauche Hilfe] config.__str__() schreibt debug als String und escaped Strings nicht
+  TOML-sicher. Als reine Diagnose kennzeichnen oder gueltigen Roundtrip liefern.
+
+### O2 — Dokumentation und Beispiele aktualisieren
+
+- [ ] README und Beispielkommentar behaupten noch, dass ALL_EXTENSIONS immer
+  aktiviert wird. Das ist seit der aktuellen Aenderung falsch; nur force_command
+  fehlt noch. Erledigte Punkte und verbleibende Einschraenkungen getrennt halten.
+- [ ] Server-Konfiguration, Profiles/allowed_signers, TLS-Namen, Zeitzugriff,
+  Rotation, Backup und Wiederherstellung sowie Dienstbenutzer dokumentieren.
+- [ ] Betriebsanleitung fuer lokale und Buero-Installation; Versionsnummer und
+  Changelog fuer den fertiggestellten Server aktualisieren.
+
+### O3 — Paket und Bestandspflege
+
+- [ ] Neues common/validation.py ist aktuell unversioniert und muss zusammen
+  mit seinen Importern ins Repository, damit die Installation aus Git funktioniert.
+- [ ] Typpruefung und tests_cert bleiben auf dem neuen Paket; alte Delivery-
+  Vergleichsquellen bewusst getrennt halten. Alte Abhaengigkeiten aufraeumen.
+- [ ] Wheel-Inhalt/Entry-Points/Unit-Vorlage in CI pruefen; nach einer Installation
+  aus dem Wheel darf das Source-Checkout nicht fuer Imports benoetigt werden.
+
+### O4 — Spaetere Funktionen ausdruecklich separat entscheiden
+
+- [ ] Annahmesperre/Zeitfenster, Metriken, SIGHUP-Reload, CA-Hardwareunterstuetzung,
+  Zertifikatsseriennummern/Audit/Revocation und Vergleiche mit Delivery priorisieren.
+  Nicht alles ist Voraussetzung fuer den ersten abgeschlossenen Serverstand.
+
+## Vorgeschlagene naechste Arbeitspakete
+
+1. S1 plus Profiltests, dabei R1-Fixture auf den beschlossenen Vertrag bringen.
+2. S5/S7 und R1: Validierung, Konfigurationsgrenzen, sichere Fehlerantworten.
+3. S2: Replay-Vertrag entscheiden und implementieren.
+4. S3: begrenzte Netzwerk-/Prozesslebenszyklen; R2/R3 direkt mitpruefen.
+5. S4 sowie Entscheidungen S6/S8 abschliessen.
+6. Verbleibende R-Punkte und danach O-Punkte abarbeiten.
+
+Fuer jeden Durchgang: geaenderte Vertraege und Testbefunde notieren, erst danach
+als abgeschlossen markieren. Bestehende Benutzeraenderungen nicht durch einen
+alten Stand ersetzen. Die Clientseite bekommt eine eigene Aufgabenliste, sobald
+sie an der Reihe ist.

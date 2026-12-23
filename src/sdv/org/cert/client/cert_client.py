@@ -24,8 +24,8 @@ from sdv.org.cert.client.config import (
 	get_client_config,
 	)
 
-USER = os.getenv("USER")
-TARGET_HOST = "neoguul"
+USER = "uwe"
+TARGET_HOST = "localhost"
 PUBLIC_KEY_NAME = "id_ed25519"
 PRINCIPAL = "admin"
 VALID_SEC = 600
@@ -41,7 +41,9 @@ def make_client_context() -> ssl.SSLContext:
 # Client
 async def main_async() -> None:
 	reader, writer = await asyncio.open_connection(
-		host="127.0.0.1",port=get_config().port,ssl=make_client_context(),
+		host="localhost",port=get_config().port,ssl=make_client_context(),
+#		host="4mv89345cvs.dyndns.org",port=get_config().port,ssl=make_client_context(),
+
 		# The TCP destination is 127.0.0.1, but hostname validation must
 		# check the DNS SAN `localhost`, not the IP-address SAN.
 		server_hostname="localhost",
