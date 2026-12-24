@@ -11,6 +11,7 @@ from sdv.org.cert.common.protocol import (
 	binary_header,
 	request_gen_certificate,
 	response_certificate,
+	schema_request_gen_certificate_by_major_version,
 	status
 	)
 from sdv.org.cert.common.exceptions import (
@@ -20,6 +21,7 @@ from sdv.org.cert.common.exceptions import (
 	error_signature_too_long,
 	error_invalid_signature,
 	error_bad_magic_string,
+	error_version_not_supported,
 	)
 from sdv.org.cert.server.sign import (
 	sign,
@@ -72,21 +74,25 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 # i. Check magic string
 		if hdr.magic != "REQ_CERT":
 			raise error_bad_magic_string(("REQ_CERT",), hdr.magic)
+# ii. Check version
+		major, minor, patch = hdr.get_version_triple()
+		if str(major) not in schema_request_gen_certificate_by_major_version:
+			raise error_version_not_supported(major, minor, patch)
 # Receive request
 		if hdr.length > get_config().max_length_of_request:
 			raise error_request_too_long(get_config().max_length_of_request,hdr.length)
 		req_bytes = await reader.readexactly(hdr.length)
-		req = cast(request_gen_certificate,request_gen_certificate.from_bytes(req_bytes))
+		req = request_gen_certificate.from_bytes(req_bytes, hdr.version)
 		req.validate()
 # Receive signature
 		if hdr.sig_length > get_config().max_length_of_request:
 			raise error_signature_too_long(get_config().max_length_of_request,hdr.sig_length)
 		sig_bytes = await reader.readexactly(hdr.sig_length)
-# ii. Check timestamp
+# iii. Check timestamp
 		if not get_nonce_cache().is_timestamp_valid(hdr.timestamp):
 			raise error_timestamp_out_of_bounds(get_nonce_cache().max_clock_skew_sec,time.time())
 
-# iii. Verify signature for header with sig_length 0.
+# iv. Verify signature for header with sig_length 0.
 		hdr = dataclasses.replace(hdr, sig_length=0)
 		ok = False
 		try:
@@ -99,7 +105,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		if not ok:
 			raise error_invalid_signature("Invalid signature")
 
-# iv. Nonce check and update - AFTER verification!
+# v. Nonce check and update - AFTER verification!
 		if not await asyncio.to_thread(get_nonce_cache().check_and_store, hdr.nonce, hdr.timestamp):
       			raise error_nonce_already_used()
 
@@ -112,7 +118,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 			details=""
 			)
 # Build header
-		hdr = binary_header.create("RSP_CERT",0x00000000,len(rsp.to_bytes()),0)
+		hdr = binary_header.create("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
 	except Exception as e:
 # Build response
 		rsp = response_certificate(
@@ -121,7 +127,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 			details=str(e) if get_config().debug else "undisclosed"
 			)
 # Build header
-		hdr = binary_header.create("RSP_CERT",0x00000000,len(rsp.to_bytes()),0)
+		hdr = binary_header.create("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
 	finally:
 		try:
 # Client might have closed the connection.

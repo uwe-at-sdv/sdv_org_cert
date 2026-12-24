@@ -3,10 +3,11 @@ from __future__ import annotations
 import json, struct, time, secrets, base64, binascii
 from dataclasses import dataclass
 from enum import StrEnum
+from jsonschema import Draft202012Validator
 from .exceptions import (
 	error_expect_identifier,
-	error_integer_out_of_bounds,
 	error_public_key_too_small,
+	error_version_not_supported,
 	error_bad_public_key
 	)
 from .validation import (
@@ -16,7 +17,7 @@ from .validation import (
 	validate_identifier,
 	get_rsa_key_bits,
 	)
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 #----- Types --------------------------------------------------#
 JSON: TypeAlias = dict[str, object]
@@ -31,11 +32,71 @@ def build_sdv_cert_id(req: request_gen_certificate) -> str:
 def bytes_to_hex(b: bytes) -> str:
 	return ''.join([hex(int(c)).replace("x","0")[-2:] for c in b])
 
+#----- JSON Schema --------------------------------------------#
+# Payload schemas only; the binary header carries the protocol version.
+# Key structure, RSA size and profile authorization still need separate checks.
+schema_request_gen_certificate_1: dict[Any, Any] = {
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "request_gen_certificate (major version 1)",
+	"type": "object",
+	"additionalProperties": False,
+	"required": ["account", "target_host", "profile", "public_key", "principal", "validity_sec"],
+	"$defs": {
+		"identifier": {
+			"type": "string",
+			"minLength": 1,
+			"maxLength": 64,
+# Unlike '$', this end assertion also rejects a final newline.
+			"pattern": r"^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\s\S])",
+		},
+	},
+	"properties": {
+		"account": {"$ref": "#/$defs/identifier", "description": "Authenticated identity in allowed_signers."},
+		"target_host": {"$ref": "#/$defs/identifier", "description": "Requested destination; does not bind the certificate to this host."},
+		"profile": {"$ref": "#/$defs/identifier"},
+		"public_key": {
+			"type": "string",
+			"minLength": 1,
+			"description": "OpenSSH public key; key format and size are validated separately. A trailing newline is permitted.",
+		},
+		"principal": {"$ref": "#/$defs/identifier", "description": "Requested certificate role, authorized by the profile."},
+		"validity_sec": {"type": "integer", "minimum": 10, "maximum": 365 * 24 * 60 * 60},
+	},
+}
+schema_response_certificate_1: dict[Any, Any] = {
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "response_certificate (major version 1)",
+	"type": "object",
+	"additionalProperties": False,
+	"required": ["certificate", "status", "details"],
+	"properties": {
+		"certificate": {"type": "string"},
+		"status": {"type": "string", "enum": ["OK", "ERROR"]},
+		"details": {"type": "string"},
+	},
+# A successful response contains a certificate and no error details.
+# An error response must never contain a certificate.
+	"oneOf": [
+		{"properties": {"status": {"const": "OK"}, "certificate": {"minLength": 1}, "details": {"const": ""}}},
+		{"properties": {"status": {"const": "ERROR"}, "certificate": {"const": ""}}},
+	],
+}
+
+schema_request_gen_certificate_by_major_version = {
+	"1": schema_request_gen_certificate_1
+	}
+schema_response_certificate_by_major_version = {
+	"1": schema_response_certificate_1
+	}
+
 #----- Protocol classes ---------------------------------------#
 
 @dataclass(frozen=True)
 class binary_header:
 	magic: str
+# Interpret on bytelevel in network order.
+# 0x01023456 means major version 0x1, minor version 0x2, patch 0x3456.
+# Switch major version if a request or response class becomes incompatible.
 	version: int
 	length: int
 	timestamp: int
@@ -47,6 +108,9 @@ class binary_header:
 
 	FORMAT = "<8sIIQ16sI"
 	SIZE = struct.calcsize(FORMAT)
+
+	def get_version_triple(self) -> tuple[int,int,int]:
+		return (self.version >> 24) & 0xff, (self.version >> 16) & 0xff, self.version & 0xffff
 
 	@classmethod
 	def create(cls, magic: str, version: int, length: int,sig_length: int) -> "binary_header":
@@ -96,6 +160,22 @@ class request_gen_certificate(payload_base):
 	principal: str
 	validity_sec: int
 
+	@staticmethod
+	def _validate_schema(obj: object, version: int) -> None:
+		major, minor, patch = (version >> 24) & 0xff, (version >> 16) & 0xff, version & 0xffff
+		schema = schema_request_gen_certificate_by_major_version.get(str(major))
+		if schema is None:
+			raise error_version_not_supported(major, minor, patch)
+		Draft202012Validator(schema).validate(obj)
+
+	@classmethod
+	def from_bytes(cls, b: bytes, version: int = 0x01000000) -> request_gen_certificate:
+# Validate the original payload before field selection discards unknown fields.
+# Network callers must pass the version from their received binary header.
+		obj = json.loads(b.decode("utf-8"))
+		cls._validate_schema(obj, version)
+		return cls.from_json_object(obj)
+
 	def to_json_object(self) -> JSON:
 		return {
 			"account": self.account,
@@ -118,10 +198,7 @@ class request_gen_certificate(payload_base):
 			)
 
 	def validate(self) -> None:
-		validate_identifier(self.account)
-		validate_identifier(self.target_host)
-		validate_identifier(self.profile)
-		validate_string(self.public_key)
+		"""Check public-key constraints after schema validation in from_bytes()."""
 
 		clean_pubkey = self.public_key.strip()
 		if "\n" in clean_pubkey or "\r" in clean_pubkey:
@@ -141,12 +218,6 @@ class request_gen_certificate(payload_base):
 			except binascii.Error:
 				raise error_bad_public_key()
 
-		validate_identifier(self.principal)
-		validate_int(self.validity_sec)
-# 366 days are allowed in theory.
-		MAX_VALIDITY_SEC = 365 * 24 * 60 * 60
-		if not 10 <= self.validity_sec <= MAX_VALIDITY_SEC:
-			raise error_integer_out_of_bounds("validity_sec",10,MAX_VALIDITY_SEC)
 
 @dataclass(frozen=True)
 class response_certificate(payload_base):

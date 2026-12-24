@@ -135,13 +135,31 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 - [x] Entscheidung: signer = account. Separates signer-Feld zurueckgenommen;
   Signaturpruefung bindet die Identitaet wieder direkt an req.account.
   Positiv-/Negativtest prueft diese Bindung im Requesthandler mit ssh-keygen.
-- [ ] `target_host` wird gegen allowed_hosts geprueft und im Zertifikat-Key-ID
-  abgelegt. Im Ausstellercode wird daraus keine sonstige Zielhosteinschraenkung.
-  Dokumentieren, ob es lediglich Auftragsmetadatum oder wirksame Zugriffsbeschraenkung
-  sein soll. Fuer Letzteres muss die Zielsystem-Konfiguration dies durchsetzen.
-- [ ] Innerhalb eines Profils sind Accounts, Principals und Hosts jeweils Listen;
-  die Policy erlaubt deren Kombinationen. Klaeren, ob dieses Kreuzprodukt
-  gewollt ist oder Account-spezifische Zuordnungen notwendig sind.
+- [x] Entscheidung (2026-12-24): Principals sind Rollen/Berechtigungskennungen
+  wie admin, office oder danger. Ein admin-Zertifikat soll auf allen Zielhosts
+  gelten koennen, die diese CA und diesen Principal fuer das jeweilige lokale
+  Login-Konto akzeptieren. Keine automatische Erweiterung um einen Hostnamen.
+- [x] `target_host` bezeichnet das gewuenschte Ziel des Ausstellungsauftrags.
+  Die Pruefung gegen allowed_hosts bleibt bestehen; der Wert dient ausserdem
+  der Zertifikats-Key-ID und spaeter der clientseitigen Dateibenennung.
+  Er ist KEINE technische Zielhostbindung: dasselbe Zertifikat kann auch auf
+  anderen Hosts verwendet werden, die seine CA und Rolle akzeptieren.
+- [x] Die Zielhosts setzen Rollenrechte ueber TrustedUserCAKeys und
+  AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u durch. %u bezeichnet das
+  lokale SSH-Login-Konto, nicht automatisch den account des Ausstellungsauftrags.
+  Jeder Inhaber eines passenden Rollenzertifikats darf sich an einem Konto
+  anmelden, dessen Principal-Datei diese Rolle erlaubt; das ist keine
+  individuelle Bindung zwischen Aussteller-account und SSH-Login-Konto.
+- [x] Hostspezifische Berechtigungen koennen sprechende Principals wie
+  danger_host_abc_only verwenden. Ausschliesslich die Konfiguration auf den
+  Zielhosts setzt diese Einschraenkung durch: nur Host abc darf den Principal
+  zulassen. Der Name selbst hat fuer OpenSSH keine besondere Bedeutung.
+- [x] Das Rollenmodell erlaubt innerhalb eines Profils die Kombinationen der
+  allowed_accounts, allowed_principals und allowed_hosts. Zugelassene Accounts
+  duerfen die dort aufgefuehrten Rollen fuer die aufgefuehrten Ziele anfordern.
+  Das gewaehlt angeforderte Ziel begrenzt die spaetere Rollenverwendung nicht.
+- [ ] Rollenmodell und Metadatencharakter von target_host auch in der
+  Betriebsdokumentation und den Konfigurationsbeispielen erlaeutern.
 - [ ] Abnahme mit fachlichen Positiv-/Negativfaellen fuer die gewuenschten Rechte;
   keine Sicherheitszusage allein aus einem sprechenden Zertifikatsnamen ableiten.
 

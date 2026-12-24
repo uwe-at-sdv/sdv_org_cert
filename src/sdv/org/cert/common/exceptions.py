@@ -43,6 +43,30 @@ class error_unknown_extension_in_config(error_base):
 	def __str__(self) -> str:
 		return f"File {self._path}, unkown extension in config: {self._ext}"
 
+class error_expect_bool_value(error_base):
+	def __init__(self,got: Any):
+		self._got = got
+	def __str__(self) -> str:
+		got = str(self._got)[:32]
+		cls = str(self._got.__class__)
+		return f"Expected bool, got '{got}' of type {cls}."
+
+class error_expect_int_value(error_base):
+	def __init__(self,got: Any):
+		self._got = got
+	def __str__(self) -> str:
+		got = str(self._got)[:32]
+		cls = str(self._got.__class__)
+		return f"Expected int, got '{got}' of type {cls}."
+
+class error_expect_str_value(error_base):
+	def __init__(self,got: Any):
+		self._got = got
+	def __str__(self) -> str:
+		got = str(self._got)[:32]
+		cls = str(self._got.__class__)
+		return f"Expected str, got '{got}' of type {cls}."
+
 class error_expect_identifier(error_base):
 	def __init__(self,got: str):
 		self._got = got
@@ -62,7 +86,7 @@ class error_not_a_directory(error_base):
 	def __str__(self) -> str:
 		return f"{self._path} is not a directory."
 
-#----- Validation ---------------------------------------------#
+#----- Request validation -------------------------------------#
 class error_unauthorized(error_base):
 	def __init__(self, details: str):
 		self._details = details
@@ -96,6 +120,12 @@ class error_bad_magic_string(error_base):
 		self._got = got
 	def __str__(self) -> str:
 		return f"bad magic string; expected one of {{{' '.join(self._exp)}}}, got '{self._got}'."
+
+class error_version_not_supported(error_base):
+	def __init__(self,major: int, minor: int, patch: int):
+		self._version = [major, minor, patch]
+	def __str__(self) -> str:
+		return f"Version {'.'.join(map(str,self._version))} not supported."
 
 class error_bad_public_key(error_base):
 	def __str__(self) -> str:

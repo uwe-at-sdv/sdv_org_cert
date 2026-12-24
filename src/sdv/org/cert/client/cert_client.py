@@ -68,7 +68,7 @@ async def main_async() -> None:
 		)
 	req_bytes = req.to_bytes()
 # Build header with sig_length 0.
-	hdr = binary_header.create("REQ_CERT",0x00000000,len(req_bytes),0)
+	hdr = binary_header.create("REQ_CERT",0x01000000,len(req_bytes),0)
 # Build signature and update header.
 	with open("/tmp/data","wb") as fout:
 		fout.write(req_bytes)

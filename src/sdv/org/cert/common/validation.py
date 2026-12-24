@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import re, struct, base64, binascii
 from .exceptions import (
+	error_expect_bool_value,
+	error_expect_int_value,
+	error_expect_str_value,
 	error_missing_section_in_config,
 	error_missing_node_in_config,
 	error_type_mismatch_in_config,
@@ -26,12 +29,19 @@ ALLOWED_KEY_TYPES: tuple[str, ...] = (
 	)
 
 #----- Validation ---------------------------------------------#
-def validate_string(value: object) -> str:
-	assert isinstance(value, str)
+def validate_bool(value: object) -> bool:
+	if not isinstance(value, bool):
+		raise error_expect_bool_value(value)
 	return value
 
 def validate_int(value: object) -> int:
-	assert isinstance(value, int)
+	if not isinstance(value, int):
+		raise error_expect_int_value(value)
+	return value
+
+def validate_string(value: object) -> str:
+	if not isinstance(value, str):
+		raise error_expect_str_value(value)
 	return value
 
 def validate_identifier(obj: Any) -> str:

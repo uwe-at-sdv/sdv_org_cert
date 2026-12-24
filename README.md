@@ -2,8 +2,8 @@
 
 The `sdv-org-cert` distribution contains `sdv.org.cert`, the experimental
 certificate client and TLS server. Requires Python 3.12+, OpenSSH `ssh-keygen`
-and, for service installation, Linux with systemd. Python runtime dependencies
-are supplied by the standard library.
+and, for service installation, Linux with systemd. Request payloads are validated with `jsonschema`, installed automatically as a
+Python dependency. Other runtime facilities use the standard library.
 
 ## Install on the server
 

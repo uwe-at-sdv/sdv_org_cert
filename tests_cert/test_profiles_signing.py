@@ -153,7 +153,7 @@ def test_request_signature_must_authenticate_account(tmp_path, monkeypatch, ssh_
 	assert "signer" not in req.to_json_object()
 	assert request_gen_certificate.from_bytes(req.to_bytes()) == req
 	payload = req.to_bytes()
-	header = binary_header.create("REQ_CERT", 0, len(payload), 0)
+	header = binary_header.create("REQ_CERT", 0x01000000, len(payload), 0)
 	signature = sign.sign_data(header.to_bytes() + payload, str(user_key), config.namespace)
 	packet = dataclasses.replace(header, sig_length=len(signature)).to_bytes() + payload + signature
 
