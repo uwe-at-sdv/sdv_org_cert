@@ -1,3 +1,6 @@
+import base64
+import struct
+
 import pytest
 from jsonschema import Draft202012Validator
 
@@ -13,7 +16,7 @@ from sdv.org.cert.common.protocol import (
 def request_payload():
     return request_gen_certificate(
         account="uwe", target_host="neoguul", profile="full",
-        public_key="ssh-ed25519 AAAA test\n", principal="admin", validity_sec=43200,
+        public_key="ssh-ed25519 " + base64.b64encode(struct.pack(">I", 11) + b"ssh-ed25519" + struct.pack(">I", 32) + bytes(range(32))).decode() + " test\n", principal="admin", validity_sec=43200,
     ).to_json_object()
 
 

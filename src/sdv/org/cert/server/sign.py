@@ -59,6 +59,8 @@ def sign(req: request_gen_certificate) -> str:
 	if prf is None:
 		raise error_no_such_profile(req.profile)
 	prf.authorize(req)
+	# Also protect direct callers that did not come through the wire decoder.
+	req.validate()
 
 # 1. Write key to be certified to temporary file.
 	with tempfile.TemporaryDirectory(prefix="sdv-org-cert-") as tmp_dir_str:

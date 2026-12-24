@@ -1,21 +1,17 @@
 from __future__ import annotations
 
-import json, struct, time, secrets, base64, binascii
+import json, struct, time, secrets
 from dataclasses import dataclass
 from enum import StrEnum
 from jsonschema import Draft202012Validator
 from .exceptions import (
-	error_expect_identifier,
-	error_public_key_too_small,
 	error_version_not_supported,
-	error_bad_public_key
 	)
 from .validation import (
-	ALLOWED_KEY_TYPES,
 	validate_string,
 	validate_int,
 	validate_identifier,
-	get_rsa_key_bits,
+	validate_public_key,
 	)
 from typing import Any, TypeAlias
 
@@ -31,6 +27,29 @@ def build_sdv_cert_id(req: request_gen_certificate) -> str:
 
 def bytes_to_hex(b: bytes) -> str:
 	return ''.join([hex(int(c)).replace("x","0")[-2:] for c in b])
+
+def decode_json(data: bytes) -> Any:
+	"""Protocol JSON has unique object keys and integer numbers only."""
+	def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+		result: dict[str, Any] = {}
+		for key, value in pairs:
+			if key in result:
+				raise ValueError(f"Duplicate JSON field: {key}")
+			result[key] = value
+		return result
+
+	def reject_number(value: str) -> Any:
+		raise ValueError("Protocol JSON requires finite integer numbers")
+
+	return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object,
+		parse_constant=reject_number, parse_float=reject_number)
+
+
+# Signature bytes and the complete frame have separate hard ceilings.
+# max_length_of_request remains the configurable payload limit.
+MAX_SIGNATURE_LENGTH = 8192
+MAX_REQUEST_FRAME_LENGTH = 65536
+
 
 #----- JSON Schema --------------------------------------------#
 # Payload schemas only; the binary header carries the protocol version.
@@ -94,7 +113,7 @@ schema_response_certificate_by_major_version = {
 @dataclass(frozen=True)
 class binary_header:
 	magic: str
-# Interpret on bytelevel in network order.
+# Version bit fields; the complete header is serialized little-endian.
 # 0x01023456 means major version 0x1, minor version 0x2, patch 0x3456.
 # Switch major version if a request or response class becomes incompatible.
 	version: int
@@ -108,6 +127,7 @@ class binary_header:
 
 	FORMAT = "<8sIIQ16sI"
 	SIZE = struct.calcsize(FORMAT)
+	NONCE_SIZE = 16
 
 	def get_version_triple(self) -> tuple[int,int,int]:
 		return (self.version >> 24) & 0xff, (self.version >> 16) & 0xff, self.version & 0xffff
@@ -119,7 +139,7 @@ class binary_header:
 			version=version,
 			length=length,
 			timestamp=int(time.time()),
-			nonce=secrets.token_bytes(cls.SIZE),
+			nonce=secrets.token_bytes(cls.NONCE_SIZE),
 			sig_length=sig_length)
 
 	def to_bytes(self) -> bytes:
@@ -140,11 +160,11 @@ class payload_base:
 		raise NotImplementedError("from_json_object")
 
 	def to_bytes(self) -> bytes:
-		return json.dumps(self.to_json_object(), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+		return json.dumps(self.to_json_object(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 	@classmethod
 	def from_bytes(cls,b: bytes) -> "payload_base":
-		return cls.from_json_object(json.loads(b.decode("utf-8")))
+		return cls.from_json_object(decode_json(b))
 
 
 @dataclass(frozen=True)
@@ -172,7 +192,7 @@ class request_gen_certificate(payload_base):
 	def from_bytes(cls, b: bytes, version: int = 0x01000000) -> request_gen_certificate:
 # Validate the original payload before field selection discards unknown fields.
 # Network callers must pass the version from their received binary header.
-		obj = json.loads(b.decode("utf-8"))
+		obj = decode_json(b)
 		cls._validate_schema(obj, version)
 		return cls.from_json_object(obj)
 
@@ -200,24 +220,7 @@ class request_gen_certificate(payload_base):
 	def validate(self) -> None:
 		"""Check public-key constraints after schema validation in from_bytes()."""
 
-		clean_pubkey = self.public_key.strip()
-		if "\n" in clean_pubkey or "\r" in clean_pubkey:
-			raise error_bad_public_key()
-
-		parts = clean_pubkey.split(maxsplit=2)
-		if len(parts) < 2 or parts[0] not in ALLOWED_KEY_TYPES:
-			raise error_bad_public_key()
-
-# Refuse unsecure small keys
-		if parts[0] == "ssh-rsa":
-			if get_rsa_key_bits(parts[1]) < 2048:
-				raise error_public_key_too_small()
-		else:
-			try:
-				base64.b64decode(parts[1], validate=True)
-			except binascii.Error:
-				raise error_bad_public_key()
-
+		validate_public_key(self.public_key)
 
 @dataclass(frozen=True)
 class response_certificate(payload_base):

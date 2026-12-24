@@ -9,6 +9,8 @@ from pathlib import Path
 
 from sdv.org.cert.common.protocol import (
 	binary_header,
+	MAX_SIGNATURE_LENGTH,
+	MAX_REQUEST_FRAME_LENGTH,
 	request_gen_certificate,
 	response_certificate,
 	schema_request_gen_certificate_by_major_version,
@@ -17,8 +19,6 @@ from sdv.org.cert.common.protocol import (
 from sdv.org.cert.common.exceptions import (
 	error_timestamp_out_of_bounds,
 	error_nonce_already_used,
-	error_request_too_long,
-	error_signature_too_long,
 	error_invalid_signature,
 	error_bad_magic_string,
 	error_version_not_supported,
@@ -78,15 +78,16 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		major, minor, patch = hdr.get_version_triple()
 		if str(major) not in schema_request_gen_certificate_by_major_version:
 			raise error_version_not_supported(major, minor, patch)
-# Receive request
-		if hdr.length > get_config().max_length_of_request:
-			raise error_request_too_long(get_config().max_length_of_request,hdr.length)
+# Validate ALL lengths before reading either payload or signature.
+		if not 1 <= hdr.length <= get_config().max_length_of_request:
+			raise ValueError("Request payload length is outside the permitted range")
+		if not 1 <= hdr.sig_length <= MAX_SIGNATURE_LENGTH:
+			raise ValueError("Request signature length is outside the permitted range")
+		if binary_header.SIZE + hdr.length + hdr.sig_length > MAX_REQUEST_FRAME_LENGTH:
+			raise ValueError("Request frame exceeds the total byte budget")
 		req_bytes = await reader.readexactly(hdr.length)
 		req = request_gen_certificate.from_bytes(req_bytes, hdr.version)
 		req.validate()
-# Receive signature
-		if hdr.sig_length > get_config().max_length_of_request:
-			raise error_signature_too_long(get_config().max_length_of_request,hdr.sig_length)
 		sig_bytes = await reader.readexactly(hdr.sig_length)
 # iii. Check timestamp
 		if not get_nonce_cache().is_timestamp_valid(hdr.timestamp):

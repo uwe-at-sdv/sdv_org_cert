@@ -120,6 +120,27 @@ describes the durability setting used here.
 
 ## Development
 
+Request validation uses the major version from the binary header (currently 1).
+Minor and patch versions share that schema. Incompatible changes to structure
+or meaning require a new major version. JSON must contain exactly the required
+fields, with unique names and integer numbers only; booleans, decimal/exponent
+numbers and nonfinite numbers are not accepted as integers.
+
+Before reading the body, the server checks both lengths: payloads must contain
+1..`max_length_of_request` bytes, signatures 1..8192 bytes, and the complete
+44-byte header plus payload plus signature must not exceed 65536 bytes. These
+are size checks, not timeouts; connection and subprocess deadlines remain S3.
+
+Public keys must be single plain OpenSSH keys, optionally with a comment and
+final line ending. Certificates and `authorized_keys` options are not accepted.
+Wire structure and RSA's existing 2048-bit minimum are checked locally;
+`ssh-keygen` performs the final key check before CA signing. The format checks
+follow the SSH string/mpint layout and the
+[OpenSSH security-key format](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.u2f).
+`from_bytes()` checks JSON/schema; `validate()` checks the public-key structure.
+Directly constructed requests must go through both checks before being treated
+as validated requests.
+
 ```sh
 python -m pip install -e '.[dev]'
 python -m pytest

@@ -1,9 +1,9 @@
 # Serverseite sdv.org.cert fertigstellen
 
-Stand: 2026-12-23. Aufgabenliste nach Durchsicht des aktuellen Arbeitsbaums,
+Stand: 2026-12-24. Aufgabenliste nach Durchsicht des aktuellen Arbeitsbaums,
 inklusive der noch nicht eingecheckten Aenderungen. Der Buerotest war laut
 Rueckmeldung erfolgreich. Diese Liste betrifft den einfachen TLS-Server,
-nicht die fruehere Delivery-/Signer-Architektur. S1 und S2 sind umgesetzt und getestet.
+nicht die fruehere Delivery-/Signer-Architektur. S1, S2 und S5 sind umgesetzt und getestet.
 
 Reihenfolge: 1. Sicherheitsprobleme, 2. Robustheit, 3. Sonstiges.
 Jeder Punkt bekommt bei Umsetzung passende Tests; Tests sind nicht erst fuer
@@ -23,7 +23,7 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
   die Profilautorisierung prueft danach Account, Principal und Zielhost.
   Regressionstest mit echter Requestsignatur: der zugeordnete Account wird
   akzeptiert, ein anderer Account erreicht die Zertifikatsausstellung nicht.
-* Aktuell: `pytest tests_cert`: 47 bestanden (Service-Listener ausserhalb der
+* Aktuell: `pytest tests_cert`: 177 bestanden (Service-Listener ausserhalb der
   Sandbox getestet). Die TLS-Service-Fixture entspricht jetzt den Pflichtfeldern.
 * `mypy`: keine Fehler in 11 Quelldateien. Das ist kein Ersatz fuer Laufzeit-
   und Verhaltenstests; insbesondere macht `cast()` keine Datenvalidierung.
@@ -112,23 +112,38 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 - [ ] Abnahme: unsichere Konfiguration wird vor dem Listen abgewiesen; sichere
   Testdateien mit definiertem Eigentuemer sind pruefbar, ohne CI als Root zu betreiben.
 
-### S5 — Request- und Header-Validierung eindeutig machen [konkreter Befund]
+### S5 — Request- und Header-Validierung eindeutig machen [erledigt, 2026-12-24]
 
-- [ ] `common/validation.py` verwendet assert fuer externe String-/Int-Typen.
-  Durch explizite Exceptions ersetzen, die auch unter python -O aktiv bleiben.
-  bool nicht als int akzeptieren.
-- [ ] `common/protocol.py`: JSON-Objekt und exakte Felder verlangen; doppelte
-  Schluessel, nicht endliche Zahlen und unbekannte Felder bewusst behandeln.
-- [ ] `server/main.py` prueft Header-Magic, aber nicht die Protokollversion.
-  Unterstuetzte Version explizit festlegen; andere Versionen ablehnen.
-- [ ] Payload- und Signaturlaenge direkt nach dem Header validieren, mit
-  getrennten Grenzen, Untergrenzen und Gesamtbudget vor weiteren Reads.
-- [ ] Public-Key-Validierung konsistent mit OpenSSH halten: Typangabe und
-  eingebetteter Typ, genau ein Schluessel, saubere Struktur und Mindestgroesse.
-  Die aktuelle RSA-Laengenfunktion zaehlt Bytes * 8 statt der exakten Bitlaenge;
-  hier funktionale Parser-/Grenztests, keine Untersuchung der Algorithmenstaerke.
-- [ ] Abnahme: normale und optimierte Python-Ausfuehrung lehnen dieselben
-  ungueltigen Inputs ab; ungueltige Anfragen erreichen den Signierbackend nicht.
+- [x] Externe String-/Int-Typen werden mit expliziten Exceptions geprueft,
+  unabhaengig von python -O. bool ist weder als Request-Integer noch als
+  Integer-Konfigurationswert zulaessig.
+- [x] Request-JSON wird vor Dataclass-Erzeugung gegen das Schema der Majorversion
+  geprueft: Objekt, Pflichtfelder, exakte Feldmenge und Wertebereiche.
+  Decoder lehnt doppelte Schluessel (auch nach Unicode-Escape-Aufloesung),
+  NaN/Infinity sowie alle Dezimal-/Exponentzahlen ab; das Protokoll hat nur
+  ganzzahlige Zahlenfelder. Ausgabe erlaubt ebenfalls kein NaN/Infinity.
+- [x] Header-Magic und unterstuetzte Majorversion werden vor Payload-Reads
+  geprueft. Major 1 ist unterstuetzt, Minor/Patch teilen dessen Schema.
+- [x] Beide Laengen werden direkt nach dem Header geprueft: Payload mindestens
+  1 Byte und hoechstens max_length_of_request; Signatur 1..8192 Bytes;
+  Header + Payload + Signatur insgesamt hoechstens 65536 Bytes. Keine weiteren
+  Reads bei Verletzung einer Grenze. Die Untergrenze ist eine Framingpruefung,
+  keine Aussage ueber die inhaltliche Gueltigkeit einer Signatur.
+- [x] Public-Key-Struktur: genau eine Schluesselzeile, erlaubter aeusserer Typ
+  gleich eingebettetem Typ, begrenzte SSH-String-Laengen, keine Restbytes,
+  Ed25519-Laenge, ECDSA-Kurvenname/uncompressed Punktformat und FIDO-Anwendung.
+  RSA-mpints muessen positiv und minimal codiert sein; die Mindestgroesse wird
+  mit exakter modulus.bit_length() geprueft (2048 Bit).
+  Kommentar und abschliessender Zeilenumbruch erlaubt, Steuerzeichen/NUL und
+  ungueltige Unicode-Surrogate im Schluesseltext werden abgewiesen.
+- [x] OpenSSH bleibt fuer die abschliessende semantische Schluesselpruefung
+  zustaendig: ssh-keygen -l vor jedem CA-Signieraufruf. Auch direkte sign()-
+  Aufrufe pruefen zusaetzlich die Schluesselstruktur. Keine eigene Kurvenarithmetik.
+- [x] Abnahme: 177 Tests in tests_cert bestanden; 151 Validierungs-, Schema- und
+  Requesttests auch unter python -O bestanden. Tests mit echten OpenSSH-Keys
+  (RSA, Ed25519, alle drei ECDSA-Kurven) und FIDO-Public-Key-Formaten, fehlerhaften
+  Headern/JSON/Keys, RSA-Bitgrenzen und OpenSSH-Ablehnung vor CA-Signierung.
+  mypy ohne Fehler. Nonce-Laenge nebenbei auf 16 Bytes korrigiert (R5).
 
 ### S6 — Bedeutung von target_host und Profilrechten klaeren [Entscheidung]
 
@@ -231,8 +246,8 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
 
 ### R5 — Wire-Format und Antworten stabilisieren
 
-- [ ] `binary_header.create()` erzeugt SIZE Noncebytes (44), das Format hat nur
-  16 Bytes und schneidet ab. Explizite NONCE_SIZE=16 und Roundtrip-Tests.
+- [x] `binary_header.create()` verwendet NONCE_SIZE=16 passend zum Wire-Format;
+  Roundtrip inklusive Versions-Bitfeldern getestet (mit S5 erledigt).
 - [ ] Wire-Version, Little-Endian-Layout, Laengen, Signaturabdeckung und
   Responsekorrelation als Vertrag dokumentieren; Aenderungen versionieren.
 - [ ] Fehlerkategorien und Hoechstgroesse der Response definieren. EOF,
