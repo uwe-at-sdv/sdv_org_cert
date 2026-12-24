@@ -1,0 +1,216 @@
+Ideen zu sdv.sec.util
+=====================
+
+Modul `files`
+~~~~~~~~~~~~~
+
+# So ein Modul waere ziemlich fundamental, ich wuerde anders als
+# sonst die Pythonkonventionen zur Benennung von Klassen befolgen.
+# Vorlaeufig wuerden wir es in sdv.org.cert.common unterbringen.
+# Wenn es Exceptions gibt, muessen wir sie in einem separaten File
+# unterbringen, etwa exceptions_sdv_sec_util.py, damit wir spaeter leichter
+# auskoppeln koennen. Die Exceptions bekommen eine eigene Basisklasse etwa
+# BaseError, also in einer Anwendung dann als sdv.sec.util.BaseError benutzbar.
+
+# Code sinngemaess
+@dataclass
+class FilePolicy(frozen):
+	owner_uid=0,
+	owner_gid=0,
+	require_regular=True,
+# Druecke Genehmigungen lieber einheitlich positiv aus plus False,
+# also einheitich allow statt forbid.
+	allow_group_write=False,
+	allow_other_write=False,
+	allow_symlinks=False,
+	check_parents=True,
+
+Die Defaults druecken den vermutlich am haeufigsten auftretenden Fall aus.
+
+Nuetzliche Funktionen und Klassen
+----------------------------------
+
+# Namensschema top-down <operation>_<details>(...)
+open_checked(path, policy)
+open_directory_checked(path, policy)
+write_atomic(directory, name, data, mode=...)
+
+class NonceStore:
+	...
+
+
+Codex' Ergaenzungen
+~~~~~~~~~~~~~~~~~~~
+
+Ziel und Vorgehen
+-----------------
+
+- Kleine, fachlich zusammenhaengende Bausteine fuer Signer und Fluffy.
+  Bestehende Bibliotheken und OpenSSH verwenden; keine eigene Kryptographie.
+- Zuerst konkrete Anforderungen im Signer umsetzen, insbesondere S4 fuer files.
+  Gemeinsam mit den Tests auslagern, sobald eine zweite Anwendung den Vertrag
+  bestaetigt. Keine Abhaengigkeit von Fluffy, Signer-Profilen oder deren Config.
+- Klassen nach Pythonkonvention: FilePolicy, DirectoryPolicy, NonceStore usw.
+  Funktionen wie oben mit Operation zuerst: open_checked, write_atomic.
+- Genehmigungen positiv benennen: allow_... mit restriktiven Defaults.
+- Vorlaeufige Exceptions in exceptions_sdv_sec_util.py, spaeter z.B.
+  sdv.sec.util.exceptions. BaseError aus sdv.sec.util exportieren. Ursachen
+  mittels exception chaining erhalten; keine Schluessel/PINs/Requests in Fehlern.
+- Die folgenden Signaturen sind Entwuerfe, noch keine zugesagte API.
+
+files: Pruefen und Benutzen zusammenhalten
+-------------------------------------------
+
+Ein check_path_safe(path) mit anschliessendem normalen open(path) waere keine
+TOCTOU-sichere Schnittstelle: zwischen beiden Operationen kann sich der Pfad
+aendern. open_checked liefert den bereits geoeffneten und geprueften Stream:
+
+    with open_checked(path, policy=policy) as stream:
+        data = tomllib.load(stream)
+
+- Zunaechst binaeres, lesendes Oeffnen. Typ, Eigentuemer und Rechte per fstat()
+  am tatsaechlich verwendeten Deskriptor pruefen.
+- Pfadkomponenten ueber gehaltene Verzeichnisdeskriptoren aufloesen; auf Linux
+  etwa openat/dir_fd und O_NOFOLLOW. Symlink-Pruefung nicht nur per lstat() vor
+  einem spaeteren open(). Fehler statt stiller unsicherer Plattform-Fallbacks.
+- Absolute Pfade bzw. relative Namen unter einem explizit geoeffneten Verzeichnis
+  unterstuetzen. Fuer relative Namen festlegen: keine absoluten Pfade und kein
+  Ausbrechen durch '..'. Verhalten fuer verschachtelte Namen explizit definieren.
+- DirectoryPolicy getrennt von FilePolicy: Verzeichnisse brauchen andere
+  Zugriffsrechte. check_parents darf nicht einfach eine Dateipolicy auf jedes
+  Elternverzeichnis anwenden. Anker der Vertrauenskette explizit festlegen.
+- owner_uid/owner_gid beschreiben erwartete Eigentuemer. Falls None eine Pruefung
+  abschalten darf, muss das ausdruecklich dokumentiert sein.
+- Fuer private Schluessel auch Leserechte regeln, etwa allow_group_read und
+  allow_other_read. Config darf haeufig lesbar sein, private Schluessel nicht.
+- ACLs, privilegierte Schreiber, Netzwerkdateisysteme und Symlink-Rotation als
+  Grenzen bzw. bewusst unterstuetzte Faelle dokumentieren. Modusbits allein
+  nicht als plattformunabhaengige vollstaendige Rechtepruefung verkaufen.
+
+Moegliches Verzeichnisobjekt (Context Manager mit explizitem close):
+
+    with open_directory_checked(config_dir, policy=directory_policy) as directory:
+        with directory.open_checked("profiles.toml", policy=file_policy) as stream:
+            data = tomllib.load(stream)
+
+Ein gehaltener Deskriptor verhindert die Umleitung auf eine ausgetauschte Datei.
+Er verhindert keine Inhaltsaenderungen am selben Inode durch einen berechtigten
+Schreiber. Deshalb bleiben Eigentuemer-/Rechtepruefung und das Betriebsmodell
+wichtig. Keine pauschale Zusage "TOCTOU geloest".
+
+Fremde Komponenten wie ssh-keygen, SQLite oder TLS-APIs oeffnen teils selbst per
+Pfad. Pro Integration entscheiden: gepruefte Bytes/Deskriptor uebergeben, sofern
+unterstuetzt, oder dauerhaft geschuetzte Dateien und Verzeichnisse verlangen.
+Ein vorher gepruefter Pfadstring allein reicht nicht. Hardware-Schluesselspeicher
+sind ein eigener Schutz fuer Schluesselmaterial, kein Ersatz fuer diese Regeln.
+
+files: Atomar schreiben
+----------------------
+
+    write_atomic(directory, name, data, mode=0o600, replace=False)
+
+- Temporaerdatei exklusiv im geoeffneten Zielverzeichnis anlegen, mit passenden
+  Rechten ab dem ersten Moment; schreiben, Datei synchronisieren, veroeffentlichen,
+  anschliessend das Verzeichnis synchronisieren.
+- replace=False muss atomar verhindern, dass ein bestehender Name ueberschrieben
+  wird; nicht nur vorher exists() pruefen. Austausch explizit erlauben.
+- Symlink-, Eigentuemer- und Rechteverhalten beim Ersetzen festlegen. Bei Fehlern
+  Temporaerdateien aufraeumen, ohne fremde Dateien zu entfernen.
+- Atomare Sichtbarkeit und Dauerhaftigkeit unterscheiden: schlaegt die
+  Verzeichnissynchronisation nach Veroeffentlichung fehl, kann die neue Datei
+  bereits sichtbar sein. Fehler muss diesen Zustand erkennbar machen.
+- Erste Umsetzung bewusst fuer lokale Linux-Dateisysteme; weitergehende
+  Portabilitaet erst mit definierten Garantien und Tests.
+
+nonce: Persistenter Replay-Speicher
+----------------------------------
+
+Ausgangspunkt ist server/nonce.py samt Tests; moeglicher spaeterer Vertrag:
+
+    with NonceStore(path, max_clock_skew_sec=30, max_entries=100000) as store:
+        accepted = store.check_and_store(nonce, request_timestamp)
+
+- SQLite bleibt interner Speicher; kein SQL in der Anwendung.
+- Pruefung, Ablaufbereinigung und Reservierung atomar; Erfolg erst nach Commit.
+  Volle Kapazitaet darf keine noch gueltigen Nonces verdraengen.
+- Persistente Zeituntergrenze fuer Neustarts und Uhr-Rueckspruenge beibehalten.
+- Unterschied zwischen Replay, ungueltiger Zeit, vollem Speicher und Speicherfehler
+  im API-Vertrag sichtbar machen: z.B. Ergebnis-Enum fuer fachliche Ablehnung,
+  eigene Exceptions fuer Speicherfehler. Vor Auslagerung festlegen.
+- Erst nach Authentifizierung reservieren. Anwendung entscheidet ueber das
+  weitere Verhalten; Speicherfehler duerfen nicht als Erlaubnis interpretiert werden.
+- Namensraum des Stores klaeren: getrennte Datenbanken je Protokoll/Instanz oder
+  expliziter scope, damit Signer und SPA keine zufaellige gemeinsame Historie haben.
+- Fluffys Hex-Nonce am Rand in bytes umwandeln; Laengenregeln gehoeren zum
+  jeweiligen Protokoll. Kein stiller Wechsel des bestehenden Wire-Formats.
+- close()/Context Manager, Thread-/Prozessverwendung und Abbruchverhalten
+  dokumentieren. Asynchrone Anwendungen duerfen SQLite nicht im Eventloop blockieren.
+- Datei ist Sicherheitszustand, kein wegwerfbarer Cache. Loeschen, Pfadwechsel
+  und Restore einer alten Kopie verlieren Replay-Historie.
+
+sshsig: OpenSSH-Signaturen und Hardware-Schluessel
+----------------------------------------------------
+
+Moegliche Schnittstelle:
+
+    sign_data(data, key_path, namespace, *, execution_policy)
+    verify_data(data, signature, identity, allowed_signers, namespace,
+                *, execution_policy)
+
+- ssh-keygen -Y sign/verify kapseln, argv statt Shell-Strings verwenden.
+- Verifikation immer an erwartete Identitaet, Namespace und Registry binden;
+  ein positives Ergebnis ohne diese Zuordnung ist kein Authentifizierungsvertrag.
+- Keine Anwendungen importieren und keine globale get_config()-Abhaengigkeit.
+  Executable und Parameter explizit uebergeben, ggf. ueber ein kleines Backendobjekt.
+- Gemeinsam benoetigte Prozessbehandlung: Fristen, begrenzte Ausgaben,
+  Prozessbeendigung und Reaping bei Timeout/Abbruch, sichere Temporaerdateien.
+  Ein abgebrochenes Await auf einen Workerthread beendet den Prozess nicht.
+- Fachlich ungueltige Signatur von fehlendem Tool, Registryfehler und Timeout
+  unterscheiden, soweit OpenSSH das belastbar erkennen laesst. Nicht allein
+  lokalisierte stderr-Texte als stabile Maschinen-API verwenden.
+- Interaktive Clientausfuehrung und unbeaufsichtigten Dienstbetrieb ausdruecklich
+  trennen: allow_interaction=False als Dienstdefault, definierte PIN-/Touch-
+  Wartezeit, Verhalten von TTY, Askpass und ssh-agent. PINs niemals loggen.
+- YubiKey/FIDO-Signierung soweit moeglich OpenSSH ueberlassen; der lokale
+  Schluesselhandle kann dabei als key_path dienen. Hardwareverfuegbarkeit und
+  Prompt-Verhalten haengen von OpenSSH, Agent und Ausfuehrungsumgebung ab.
+
+sshkeys: Schluesselmetadaten und Formatpruefung
+-------------------------------------------------
+
+- Einlesen eines einzelnen Public Keys, Typ/Fingerprint und formatbezogene
+  Eigenschaften bereitstellen; bestehende Pruefungen und Tests als Ausgangspunkt.
+- Eine Kennung fuer sk-* zeigt den Security-Key-Typ, beweist aber weder einen
+  bestimmten Hersteller noch die aktuelle Anwesenheit eines YubiKeys.
+- Private Schluessel, Handles und Public Keys nicht aufgrund ihres Dateinamens
+  klassifizieren. Formatinformation von Aussagen ueber Hardwareherkunft trennen.
+- Kein eigener Ersatz fuer OpenSSH-Keypruefung oder kryptographische Bibliotheken.
+  Ob eine Mindestschluesselgroesse als Policyparameter hierhin gehoert oder in
+  der Anwendung bleibt, bei der Auslagerung festlegen.
+
+fido / piv: Erst bei konkretem Bedarf
+--------------------------------------
+
+- FIDO und PIV sind unterschiedliche Anwendungen auf dem Geraet und bekommen
+  getrennte Adapter, falls die OpenSSH-Integration nicht ausreicht.
+- Denkbar: Geraeteauswahl, Faehigkeitsabfrage und strukturierte Statusmeldungen.
+  Keine obligatorischen Hardwareabhaengigkeiten fuer files/nonce/sshsig;
+  bei Bedarf optionale Installations-Extras.
+- PIN-Aenderungen, Reset, Loeschen oder Provisionierung nicht nebenbei ausfuehren.
+  Solche Funktionen brauchen einen eigenen ausdruecklichen Aufruf und Vertrag.
+- Fuer den Anfang kein generischer YubiKey-Wrapper: zuerst sshsig mit dem
+  vorhandenen OpenSSH-Workflow nutzen und tatsaechliche Luecken sammeln.
+
+Gemeinsame Abnahmekriterien
+----------------------------
+
+- Dateiaustausch/Symlinks, falsche Eigentuemer/Rechte, fehlgeschlagene atomare
+  Veroeffentlichung und Synchronisation gezielt testen.
+- Nonce-Tests fuer Persistenz, Parallelitaet, Uhrkorrektur, Kapazitaet und
+  Speicherfehler mitnehmen; Fehlerverhalten darf sich beim Auslagern nicht aendern.
+- Prozess-Tests fuer Timeout, Abbruch, fehlende Programme und begrenzte Ausgaben.
+- Hardwarefreie Tests als Standard; echte Token-Tests optional und ausdruecklich
+  aktiviert. Keine produktiven Schluessel/PINs in Tests.
+- Dokumentieren, welche Garantien das Modul gibt und welche Voraussetzungen
+  Dienstbenutzer, Dateisystem, OpenSSH und aufrufende Anwendung erfuellen muessen.
+

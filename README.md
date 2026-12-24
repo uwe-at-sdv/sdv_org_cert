@@ -85,7 +85,25 @@ or client setting; an old `[identity]` section can be removed from client config
 Client and server should be updated together. The certificate's `principal`
 remains a separate field, authorized by the profile.
 
-The current signing backend checks profile account/principal/host/duration.
+The profiles file also requires explicit account permissions:
+
+```toml
+[accounts.uwe]
+allowed_principals = ["admin", "office"]
+
+[accounts.chris]
+allowed_principals = ["admin"]
+```
+
+Account permissions and profile permissions must both allow the requested
+principal. Missing account entries and empty lists deny all principals; account
+names and their principal lists accept identifiers only, without wildcards.
+Unknown account fields are rejected. Existing profile wildcards do not override
+these account restrictions. Accounts may appear in multiple profiles.
+The request still contains a single `principal`; no protocol change is needed.
+Existing profile files must add `[accounts.<name>]` entries before restarting.
+
+The signing backend additionally checks profile account/principal/host/duration.
 Each profile requires `force-command`: an empty string permits the client to
 choose its command/shell; a nonempty string becomes the certificate's
 `force-command` critical option. Unknown profile fields are rejected.

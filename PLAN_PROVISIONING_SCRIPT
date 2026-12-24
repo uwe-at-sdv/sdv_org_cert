@@ -1,0 +1,86 @@
+Provisioning-Skript
+===================
+
+Muss folgendes koennen:
+
+1. Signing-Key erzeugen.
+Wir brauchen einen Signierkey, der nicht aus Versehen vom User durch
+ssh-keygen ueberschrieben werden kann. Einfachste Loesung: Individueller
+Name wie id_ed25519_<user>_<host>_perm[.pub]
+
+Das P-Skript sieht nach, ob es den Key schon gibt. Falls nein, erzeugt
+es ihn und schreibt eine Nachtricht ins Terminal:
+----------------->8---------------------------------------------
+Hat geklappt! Schick nun das File
+/home/<user>/.ssh/id_ed25519_<user>_<host>_perm[.pub]
+per Email an <admin>@sci-d-vis.com
+oder tu es nach /server/tmp (Server mounten nicht vergessen!)
+-----------------8<---------------------------------------------
+
+<user> und <host> stehen da im Namen, damit der Admin die Files
+unterscheiden kann. Es geht um den lokalen User und den Clienthost.
+
+2. Erzeuge ein Verzeichnis ~/.sdv-org-cert falls  noch nicht vorhanden.
+
+3. Schreibe den Vertrauensanker des Servers an einen sinnvollen Platz, z.B.
+   ~/.sdv-org-cert/server_identity.crt
+   Das Zertifikat ist ja Klartext, und wir koennen es huckepack
+   ins Skript einbetten.
+
+4. sdv-org-cert-Client-Konfiguration einrichten
+
+Schreibe die Konfiguration
+
+[paths]
+# The client trusts the server's root certificate and stores it locally.
+path_to_root_certificate = "/home/<user>/.sdv-org-cert/server_identity.crt"
+# The signature identity is a long-term agreement between server
+# and client, hence it makes sense to store in the configuration.
+# Use "~" for user home directory
+path_to_sign_key = "~/.ssh/id_ed25519"
+dir_public_keys = "~/.ssh/"
+
+nach ~/.sdv-org-cert/config.toml
+
+5. Sieh nach, ob es .ssh/config gibt, falls nein, erzeuge es
+mit den richtigen Permissions. Sieh nach, ob es die Zeile
+
+Include config.d/*.conf
+
+im File gibt, falls nein, schreibe sie in die erste Zeile.
+Sieh nach, ob es das Verzeichnis
+
+~/.ssh/config.d
+
+gibt, falls nein, erzeuge es. Erzeuge dort ein geeignetes File
+
+config_<target_host>.conf
+
+mit dem der User das Zertifikat fuer die Anmeldung nutzen kann.
+Es beinhaltet z.B.
+
+Host <target_host>
+	HostName unsere.dyndns.adresse
+	User <user>
+# Muss zu dir_public_keys in ~/.sdv-org-cert/config.toml passen
+	IdentityFile ~/.ssh/...
+	CertificateFile ~/.ssh/...
+	IdentitiesOnly yes
+
+
+
+Generierung des Skripts
+-----------------------
+
+Das macht natuerlich der Admin. Input ist die sdv-org-cert-Serverkonfiguration,
+alles andere sollte sich daraus ergeben. Der Defaultpfad ist /etc/sdv/org/cert/config.
+Von dort aus kommen wir an die Profiles und den Vertrauensanker. Das alles ist wichtig,
+damit der Admin das moeglichest ohne Optionen auf der Commandline aufrufen kann.
+Alles wichtige steht in config.toml und profiles.toml.
+
+Durch Analyse der Profiles weiss das Generatorskript, welche Hosts und welche
+Principals fuer jeden User in Frage kommen.
+
+
+
+

@@ -11,6 +11,7 @@ from sdv.org.cert.common.exceptions import (
 	error_type_mismatch_in_config,
 	error_unknown_extension_in_config,
 	error_unknown_node_in_config,
+	error_no_such_profile,
 	)
 from sdv.org.cert.common.validation import (
 	require_list_of_str_in_config,
@@ -57,15 +58,46 @@ class profile:
 @dataclass(frozen=True)
 class profile_config:
 	profiles: dict[str, profile]
+	accounts: dict[str, frozenset[str]]
+
+	def authorize(self, req: Any) -> profile:
+		"""Both account permissions and profile permissions must allow the request."""
+		prf = self.profiles.get(req.profile)
+		if prf is None:
+			raise error_no_such_profile(req.profile)
+		principals = self.accounts.get(req.account)
+		if principals is None or req.principal not in principals:
+			raise error_unauthorized(f"Principal '{req.principal}' not allowed for account '{req.account}'")
+		prf.authorize(req)
+		return prf
 
 	@classmethod
 	def from_toml(cls,path_to_toml: str) -> "profile_config":
 		with open(path_to_toml,"rb") as fin:
 			data = tomllib.load(fin)
+			for node in data:
+				if node not in {"accounts", "profiles"}:
+					raise error_unknown_node_in_config(path_to_toml, node)
+# Account rights are explicit, without wildcards. Empty lists deny all roles.
+			if "accounts" not in data:
+				raise error_missing_section_in_config(path_to_toml, "accounts")
+			section_accounts = require_dict_in_config(path_to_toml, data, "accounts")
+			account_permissions: dict[str, frozenset[str]] = {}
+			for name in section_accounts:
+				validate_identifier(name)
+				account = require_dict_in_config(path_to_toml, section_accounts, name)
+				for node in account:
+					if node != "allowed_principals":
+						raise error_unknown_node_in_config(path_to_toml, f"accounts.{name}.{node}")
+				values = require_list_of_str_in_config(path_to_toml, account, "allowed_principals")
+				for principal in values:
+					validate_identifier(principal)
+				account_permissions[name] = frozenset(values)
 # Mandatory section "[profiles]"
 			section_profiles = data.get("profiles")
 			if section_profiles is None:
 				raise error_missing_section_in_config(path_to_toml,"profiles")
+			section_profiles = require_dict_in_config(path_to_toml, data, "profiles")
 # Collect profiles here.
 			parsed: dict[str, profile] = {}
 			
@@ -73,7 +105,7 @@ class profile_config:
 				validate_identifier(name)
 				prf = require_dict_in_config(path_to_toml, section_profiles, name)
 
-# Make dure no othe sections are present in the configuration.
+# Make sure no other sections are present in the configuration.
 				for node in prf:
 					if node not in {"allowed_accounts", "allowed_principals", "allowed_hosts",
 						"max_validity_sec", "extensions", "force-command"}:
@@ -109,7 +141,7 @@ class profile_config:
 					force_command=force_cmd,
 					)
 
-			return cls(profiles=parsed)
+			return cls(profiles=parsed, accounts=account_permissions)
 
 the_profile_config: profile_config | None = None
 

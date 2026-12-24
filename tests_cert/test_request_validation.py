@@ -249,7 +249,7 @@ def test_openssh_rejects_invalid_point_before_ca_signing(tmp_path, monkeypatch):
     v.validate_public_key(public)
     monkeypatch.setattr(sign, 'get_config', lambda: SimpleNamespace(path_to_ssh_keygen=executable))
     profile = SimpleNamespace(authorize=lambda req: None)
-    monkeypatch.setattr(sign, 'get_profile_config', lambda: SimpleNamespace(profiles={'full': profile}))
+    monkeypatch.setattr(sign, 'get_profile_config', lambda: SimpleNamespace(authorize=lambda req: profile))
     original_run = subprocess.run
     calls = []
     def run(command, **kwargs):

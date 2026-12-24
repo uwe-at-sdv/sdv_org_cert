@@ -1,5 +1,8 @@
 # Adapt identities to the office setup.
 # Only extensions explicitly set to true are enabled.
+[accounts.alice]
+allowed_principals = ["alice"]
+
 [profiles.full]
 allowed_accounts = ["alice"]
 allowed_principals = ["alice"]

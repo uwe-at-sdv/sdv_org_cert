@@ -52,7 +52,7 @@ def test_tls_server_stops_cleanly_with_systemd_signal(tmp_path):
 		'-keyout', str(key), '-out', str(cert), '-days', '1', '-subj', '/CN=localhost',
 		'-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True)
 	profiles = tmp_path / 'profiles.toml'
-	profiles.write_text('[profiles.test]\nallowed_accounts=["test"]\nallowed_principals=["test"]\nallowed_hosts=["test"]\nmax_validity_sec=600\nforce-command=""\n[profiles.test.extensions]\n')
+	profiles.write_text('[accounts.test]\nallowed_principals=["test"]\n[profiles.test]\nallowed_accounts=["test"]\nallowed_principals=["test"]\nallowed_hosts=["test"]\nmax_validity_sec=600\nforce-command=""\n[profiles.test.extensions]\n')
 	registry = tmp_path / 'allowed_signers'
 	registry.write_text('')
 	config = tmp_path / 'config.toml'

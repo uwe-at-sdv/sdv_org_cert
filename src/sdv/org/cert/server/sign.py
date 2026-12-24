@@ -55,10 +55,7 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 
 # Returns the certificate as string
 def sign(req: request_gen_certificate) -> str:
-	prf = get_profile_config().profiles.get(req.profile,None)
-	if prf is None:
-		raise error_no_such_profile(req.profile)
-	prf.authorize(req)
+	prf = get_profile_config().authorize(req)
 	# Also protect direct callers that did not come through the wire decoder.
 	req.validate()
 

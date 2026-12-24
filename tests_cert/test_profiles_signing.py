@@ -26,6 +26,7 @@ from sdv.org.cert.client.config import config as client_config
 def write_profile(tmp_path, fields, extensions=""):
 	path = tmp_path / "profiles.toml"
 	path.write_text(
+		'[accounts.alice]\nallowed_principals=["alice"]\n'
 		'[profiles.test]\nallowed_accounts=["alice"]\n'
 		'allowed_principals=["alice"]\nallowed_hosts=["office"]\n'
 		'max_validity_sec=600\n' + fields + '\n[profiles.test.extensions]\n' + extensions,

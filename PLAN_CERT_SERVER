@@ -23,7 +23,7 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
   die Profilautorisierung prueft danach Account, Principal und Zielhost.
   Regressionstest mit echter Requestsignatur: der zugeordnete Account wird
   akzeptiert, ein anderer Account erreicht die Zertifikatsausstellung nicht.
-* Aktuell: `pytest tests_cert`: 177 bestanden (Service-Listener ausserhalb der
+* Aktuell: `pytest tests_cert`: 207 bestanden (Service-Listener ausserhalb der
   Sandbox getestet). Die TLS-Service-Fixture entspricht jetzt den Pflichtfeldern.
 * `mypy`: keine Fehler in 11 Quelldateien. Das ist kein Ersatz fuer Laufzeit-
   und Verhaltenstests; insbesondere macht `cast()` keine Datenvalidierung.
@@ -169,10 +169,19 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
   danger_host_abc_only verwenden. Ausschliesslich die Konfiguration auf den
   Zielhosts setzt diese Einschraenkung durch: nur Host abc darf den Principal
   zulassen. Der Name selbst hat fuer OpenSSH keine besondere Bedeutung.
-- [x] Das Rollenmodell erlaubt innerhalb eines Profils die Kombinationen der
-  allowed_accounts, allowed_principals und allowed_hosts. Zugelassene Accounts
-  duerfen die dort aufgefuehrten Rollen fuer die aufgefuehrten Ziele anfordern.
-  Das gewaehlt angeforderte Ziel begrenzt die spaetere Rollenverwendung nicht.
+- [x] Zusaetzliche Accountzuordnung umgesetzt: [accounts.<name>].allowed_principals
+  ist eine explizite Liste von Rollen. [accounts] ist Pflicht; fehlender Account
+  oder leere Liste bedeutet keine Berechtigung. Namen und Rollen sind Identifier,
+  keine Wildcards. Falsche Typen und unbekannte Accountfelder werden abgewiesen.
+- [x] Effektive Rollenrechte sind die Schnittmenge aus Accountzuordnung und
+  ausgewaehltem Profil. profile_config.authorize() prueft beides vor Schluessel-
+  pruefung/Signierung; Profilwildcards erweitern die Accountrechte nicht.
+  Account, Host und Laufzeit muessen weiterhin vom Profil erlaubt sein.
+  Accounts koennen mehrere Profile verwenden. Request behaelt einen principal.
+  Das angeforderte Ziel begrenzt die spaetere Rollenverwendung weiterhin nicht.
+- [x] Tests fuer positive/negative Schnittmengen, fehlende/leere Accounts,
+  Profilwildcards, Konfigurationsfehler und Ablehnung vor Backend-Aufrufen.
+  README, Beispiel und Service-Fixture um Accountzuordnung ergaenzt.
 - [ ] Rollenmodell und Metadatencharakter von target_host auch in der
   Betriebsdokumentation und den Konfigurationsbeispielen erlaeutern.
 - [ ] Abnahme mit fachlichen Positiv-/Negativfaellen fuer die gewuenschten Rechte;
