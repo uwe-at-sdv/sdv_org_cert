@@ -1,0 +1,8 @@
+# This template is expanded by the generated provisioning script.
+# Formulate this according to your needs and place it in
+# /etc/sdv/org/cert/client_instructions
+----------------->8---------------------------------------------
+Thank you for your co-operation. Now please send file
+/:USERDIR:/:USER:/.ssh/id_:KEYTYPE:_:USER:_:HOST:_perm.pub
+to :ADMIN_EMAIL:
+-----------------8<---------------------------------------------
