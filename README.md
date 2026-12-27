@@ -57,7 +57,8 @@ python3 setup-cert.py --account alice --device notebook
 ```
 
 It prepares `~/.ssh`, `~/.sdv_org_cert`, an Ed25519 authentication key ending in
-`_perm`, a key for the recommended role, and `~/.sdv_org_cert/root-ca.crt`.
+`_perm`, a key for the recommended role, and
+`~/.sdv_org_cert/root-ca-<cert-service-hostname>.crt`.
 Use `--principal` to select another offered role; repeat to add roles.
 Account/device defaults come from the local user/hostname on first execution
 and are then preserved in `provisioning-state.json`. An explicit conflicting

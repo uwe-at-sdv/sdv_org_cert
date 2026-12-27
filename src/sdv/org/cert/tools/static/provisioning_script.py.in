@@ -179,7 +179,9 @@ def render_client_config(account: str, device: str, default_principal: str,
 	lines.extend(toml_setting('device', toml_string(device), comments))
 	lines.extend(toml_setting('default_principal', toml_string(default_principal), comments))
 	lines.extend(('', '[paths]'))
-	lines.extend(toml_setting('path_to_root_certificate', toml_string(str(Path.home() / '.sdv_org_cert/root-ca.crt')), comments))
+	ca_name = 'root-ca-' + provisioning_data['cert_service_hostname'] + '.crt'
+	ca_path = Path.home() / '.sdv_org_cert' / ca_name
+	lines.extend(toml_setting('path_to_root_certificate', toml_string(str(ca_path)), comments))
 	lines.extend(toml_setting('path_to_sign_key', toml_string(str(auth_key)), comments))
 	lines.extend(('', '[network]'))
 	lines.extend(toml_setting('cert_service_hostname', toml_string(provisioning_data['cert_service_hostname']), comments))
@@ -633,7 +635,8 @@ def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str]
 	install.key_pair(keygen, auth)
 	for configured in installed_principals:
 		install.key_pair(keygen, install.ssh / (prefix + '_' + configured))
-	path_to_ca = install.client / 'root-ca.crt'
+	ca_name = 'root-ca-' + provisioning_data['cert_service_hostname'] + '.crt'
+	path_to_ca = install.client / ca_name
 	old_ca = read_file(path_to_ca)
 	new_ca = provisioning_data['trusted_ca_certificate'].encode('utf-8')
 	if old_ca is not None and old_ca != new_ca:

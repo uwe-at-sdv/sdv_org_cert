@@ -73,6 +73,10 @@ def auth(home):
     return home / '.ssh/id_ed25519_alice_notebook_perm'
 
 
+def ca_path(home, hostname='cert.example.org'):
+    return home / '.sdv_org_cert' / f'root-ca-{hostname}.crt'
+
+
 def test_first_run_and_idempotent_repeat(script, capsys):
     module, home = script
     assert module.main(args()) == 0
@@ -91,6 +95,8 @@ def test_first_run_and_idempotent_repeat(script, capsys):
     assert installed_config.account == 'alice'
     assert installed_config.device == 'notebook'
     assert installed_config.default_principal == 'admin'
+    assert installed_config.path_to_root_certificate == str(ca_path(home))
+    assert ca_path(home).read_text() == module.provisioning_data['trusted_ca_certificate']
     assert set(installed_config.principals) == {'admin'}
     assert installed_config.namespace == 'sdv-test'
     assert installed_config.hosts['neoguul'].hostname == 'ssh.example.org'
@@ -178,7 +184,7 @@ def test_cancelled_key_generation_reports_partial_state_and_can_resume(script, m
     # but a failed key generation must not publish any keys or SSH config.
     assert list((home / '.ssh/config.d').iterdir()) == []
     assert not (home / '.ssh/id_ed25519_alice_notebook_perm').exists()
-    assert not (home / '.sdv_org_cert/root-ca.crt').exists()
+    assert not ca_path(home).exists()
     output = capsys.readouterr()
     assert 'Created:' in output.out
     assert 'cancelled or failed' in output.err
@@ -229,7 +235,7 @@ def test_directory_permission_change_reported(script, capsys):
 def test_ca_change_requires_confirmation(script, monkeypatch):
     module, home = script
     assert module.main(args()) == 0
-    target = home / '.sdv_org_cert/root-ca.crt'
+    target = ca_path(home)
     previous = target.read_bytes()
     module.provisioning_data['trusted_ca_certificate'] += '\n'
     monkeypatch.setattr(module.sys, 'stdin', io.StringIO())
@@ -304,10 +310,29 @@ def test_ca_symlink_preserved(script, tmp_path):
     (home / '.sdv_org_cert').mkdir(mode=0o700)
     outside = tmp_path / 'outside-ca'
     outside.write_text('keep')
-    (home / '.sdv_org_cert/root-ca.crt').symlink_to(outside)
+    ca_path(home).symlink_to(outside)
     assert module.main(args()) == 1
     assert outside.read_text() == 'keep'
     assert not (home / '.ssh').exists()
+
+
+def test_service_hostnames_keep_separate_ca_files_and_saved_configs(script):
+    module, home = script
+    assert module.main(args()) == 0
+    first_ca = ca_path(home)
+    saved_config = home / '.sdv_org_cert/config_sign_at_gilgamesh.toml'
+    generated_config = home / '.sdv_org_cert/config.toml'
+    saved_config.write_bytes(generated_config.read_bytes())
+    saved_config.chmod(0o600)
+
+    module.provisioning_data['cert_service_hostname'] = 'cert.neoguul.example.org'
+    assert module.main(args()) == 0
+
+    second_ca = ca_path(home, 'cert.neoguul.example.org')
+    assert first_ca.exists() and second_ca.exists()
+    assert saved_config.read_bytes() != generated_config.read_bytes()
+    assert f'path_to_root_certificate = "{first_ca}"' in saved_config.read_text()
+    assert f'path_to_root_certificate = "{second_ca}"' in generated_config.read_text()
 
 
 def test_interruption_reports_completed_changes(script, monkeypatch, capsys):

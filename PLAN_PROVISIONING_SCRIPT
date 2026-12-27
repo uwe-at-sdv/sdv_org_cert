@@ -389,7 +389,15 @@ Der Rollenname "perm" kollidiert mit dem Authentifizierungssuffix und wird berei
 beim Laden von profiles.toml in Account- und Profilzuordnungen abgewiesen.
 Das eigenstaendige Provisioningskript prueft ihn zusaetzlich. Account/Geraet bleiben in provisioning-state.json stabil; dies ist
 Einrichtungszustand mit installierten Principals/Defaultprincipal; Config wird bei jedem Aufruf atomar aktualisiert. Weitere Principals koennen ergaenzt werden.
-root-ca.crt und config.toml werden atomar geschrieben; Wechsel des Vertrauensankers nur nach interaktiver Bestaetigung. Die Clientconfig traegt einen Generator-Marker; unmarkierte manuelle Dateien werden nie ueberschrieben. Vorhandene markierte Configs werden bei Principal-Erweiterungen aktualisiert, Defaultprincipal bleibt erhalten. Kommentare aus client/config.py werden im Snapshot mitgegeben und fuer die erzeugte Config gerendert.
+root-ca-<cert-service-hostname>.crt und config.toml werden atomar geschrieben;
+je Servicehostname bleibt eine eigene CA-Datei erhalten, Wechsel der CA fuer
+denselben Host brauchen weiterhin interaktive Bestaetigung. Die Clientconfig
+traegt einen Generator-Marker; unmarkierte manuelle Dateien werden nie
+ueberschrieben. Vorhandene markierte Configs werden bei Principal-Erweiterungen
+aktualisiert, Defaultprincipal bleibt erhalten. Weitere Configkopien wie
+config_sign_at_gilgamesh.toml sind manuell; das Abruftool schaltet sie nicht um.
+Kommentare aus client/config.py werden im Snapshot mitgegeben und fuer die
+erzeugte Config gerendert.
 Anleitung wird ausgegeben, nicht als Datei gespeichert. :AUTH_PUBLIC_KEY: ist
 hierfuer der exakte Pfad auch bei abweichendem Account und lokalem Benutzernamen.
 Bestehende verschluesselte Keys koennen zur Paarpruefung auch beim Dry-run ihre
