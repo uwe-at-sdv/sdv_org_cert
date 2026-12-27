@@ -62,6 +62,7 @@ class ProvisioningData(TypedDict):
 	format_version: int
 	cert_service_hostname: str
 	cert_service_port: int
+	ssh_ca_fingerprint_prefix: str
 	namespace: str
 	accounts: dict[str, ProvisioningAccount]
 	trusted_ca_certificate: str
@@ -197,7 +198,9 @@ def render_client_config(account: str, device: str, default_principal: str,
 		lines.extend(toml_setting('profile', toml_string(role['profile']), comments))
 		lines.extend(toml_setting('path_to_private_key', toml_string(str(base)), comments))
 		lines.extend(toml_setting('path_to_public_key', toml_string(str(base) + '.pub'), comments))
-		lines.extend(toml_setting('path_to_certificate', toml_string(str(base) + '-cert.pub'), comments))
+		certificate = (str(base) + '_via_' + provisioning_data['cert_service_hostname'] + '_'
+			+ provisioning_data['ssh_ca_fingerprint_prefix'] + '-cert.pub')
+		lines.extend(toml_setting('path_to_certificate', toml_string(certificate), comments))
 		lines.extend(toml_setting('default_validity_sec', str(role['default_validity_sec']), comments))
 		lines.extend(toml_setting('max_validity_sec', str(role['max_validity_sec']), comments))
 		lines.extend(toml_setting('hosts', json.dumps(sorted(role['hosts']), ensure_ascii=False), comments))
@@ -227,6 +230,8 @@ def build_ssh_targets(account: str, device: str, principals: list[str]) -> list[
 	for principal in sorted(principals):
 		role = account_entry['roles'][principal]
 		key_base = Path.home() / '.ssh' / f'id_ed25519_{account}_{device}_{principal}'
+		certificate_file = (str(key_base) + '_via_' + provisioning_data['cert_service_hostname'] + '_'
+			+ provisioning_data['ssh_ca_fingerprint_prefix'] + '-cert.pub')
 		for symbol, host in sorted(role['hosts'].items()):
 			alias = symbol if principal == recommended else f'{symbol}-{principal}'
 			if alias in aliases:
@@ -238,7 +243,7 @@ def build_ssh_targets(account: str, device: str, principals: list[str]) -> list[
 				'port': host['port'],
 				'principal': principal,
 				'identity_file': str(key_base),
-				'certificate_file': str(key_base) + '-cert.pub',
+				'certificate_file': certificate_file,
 			})
 	return targets
 

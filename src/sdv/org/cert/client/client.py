@@ -72,7 +72,7 @@ class certificate_client:
 		request.validate()
 		return request
 
-	async def _sign(self, data: bytes) -> bytes:
+	async def sign_request(self, data: bytes) -> bytes:
 # Avoid using the key stored in the SSH-agent. Demand loading from file.
 		env = os.environ.copy()
 		env.pop("SSH_AUTH_SOCK", None)
@@ -101,7 +101,7 @@ class certificate_client:
 			raise error_client('Request payload exceeds the transport budget')
 		header = binary_header.create('REQ_CERT', PROTOCOL_VERSION, len(payload), 0)
 		# Server verification signs the same header with sig_length set to zero.
-		signature = await self._sign(header.to_bytes() + payload)
+		signature = await self.sign_request(header.to_bytes() + payload)
 		if not 1 <= len(signature) <= MAX_SIGNATURE_LENGTH:
 			raise error_client('Request signature length is outside the permitted range')
 		packet = dataclasses.replace(header, sig_length=len(signature)).to_bytes() + payload + signature

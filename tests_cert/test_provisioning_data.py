@@ -1,4 +1,6 @@
+import base64
 import dataclasses
+import hashlib
 import json
 from datetime import datetime, timezone
 
@@ -9,6 +11,10 @@ from sdv.org.cert.server.config import provisioning_config
 from sdv.org.cert.server.hosts import host_config
 from sdv.org.cert.server.profiles import account_entry, profile, profile_config
 from sdv.org.cert.tools.provisioning_data import build_provisioning_snapshot, error_provisioning_data
+
+SSH_CA_PUBLIC_KEY = (
+    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKvvR4WWPF3FbcLZkiai363+3w8CMYd0Fo5/G+L3Zqow ca@test\n'
+)
 
 
 @pytest.fixture
@@ -34,7 +40,8 @@ def inputs():
 
 def build(inputs):
     return build_provisioning_snapshot(*inputs, 'PUBLIC CA', 'Instructions',
-                                       generated_at=datetime(2026, 12, 26, tzinfo=timezone.utc))
+                                       generated_at=datetime(2026, 12, 26, tzinfo=timezone.utc),
+                                       ssh_ca_public_key=SSH_CA_PUBLIC_KEY)
 
 
 def test_public_snapshot_and_role_resolution(inputs):
@@ -55,6 +62,9 @@ def test_public_snapshot_and_role_resolution(inputs):
     assert alice['roles']['office']['default_validity_sec'] == 600
     assert data['cert_service_hostname'] == 'cert.example.org'
     assert data['cert_service_port'] == 31820
+    assert data['ssh_ca_fingerprint_prefix'] == hashlib.sha256(
+        base64.b64decode(SSH_CA_PUBLIC_KEY.split()[1])).hexdigest()[:16]
+    assert len(data['ssh_ca_fingerprint_prefix']) == 16
     assert 'SECRET' not in snapshot.to_json()
     assert 'allowed_signers' not in snapshot.to_json()
     assert 'nonce' not in snapshot.to_json()
@@ -108,4 +118,5 @@ def test_stable_json_with_special_text(inputs):
 
 def test_timestamp_requires_timezone(inputs):
     with pytest.raises(error_provisioning_data, match='timezone'):
-        build_provisioning_snapshot(*inputs, 'CA', '', generated_at=datetime(2026, 12, 26))
+        build_provisioning_snapshot(*inputs, 'CA', '', generated_at=datetime(2026, 12, 26),
+                                    ssh_ca_public_key=SSH_CA_PUBLIC_KEY)

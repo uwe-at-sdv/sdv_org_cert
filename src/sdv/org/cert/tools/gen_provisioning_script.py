@@ -10,6 +10,7 @@ import tempfile
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
+from typing import Callable
 
 from sdv.org.cert.common.exceptions import error_base
 from sdv.org.cert.server.config import DEFAULT_CONFIG_PATH, provisioning_config
@@ -19,12 +20,22 @@ from sdv.org.cert.tools.provisioning_data import (
 	build_provisioning_snapshot, provisioning_snapshot,
 	)
 from sdv.org.cert.common.util import (
-	print_info,
-	print_note,
-	print_warn,
+	BOLD,
+	CYAN,
+	GREEN,
+	RESET,
+	csi,
 	print_error,
 	csi_path
 	)
+
+
+def _info(*args: object) -> None:
+	print(f"{csi(GREEN, BOLD)} -info-{csi(RESET)}", *args, file=sys.stderr, flush=True)
+
+
+def _note(*args: object) -> None:
+	print(f"{csi(CYAN, BOLD)} -note-{csi(RESET)}", *args, file=sys.stderr, flush=True)
 
 
 def build_recommended_principals(policy: profile_config) -> dict[str, str]:
@@ -45,17 +56,23 @@ def expand_admin_instructions(instructions: str, admin_name: str, admin_email: s
 	return re.sub(r':ADMIN_(?:NAME|EMAIL):', lambda match: values[match.group()], instructions)
 
 
-def load_snapshot(cfg: provisioning_config) -> provisioning_snapshot:
+def load_snapshot(
+	cfg: provisioning_config,
+	log: Callable[..., None] = _info,
+) -> provisioning_snapshot:
 	cfg.ensure_paths()
 	trusted_ca_certificate = Path(cfg.path_to_trusted_ca_certificate).read_text(encoding='utf-8')
+	if cfg.path_to_ssh_ca_public_key is None:
+		raise ValueError('path_to_ssh_ca_public_key or path_to_ssh_ca is required for certificate naming')
+	ssh_ca_public_key = Path(cfg.path_to_ssh_ca_public_key).read_text(encoding='utf-8')
 	instructions = (Path(cfg.path_to_client_instructions).read_text(encoding='utf-8')
 					if cfg.path_to_client_instructions is not None
 					else read_resource('client_instructions'))
 
-	print_info(f"parsing {csi_path(cfg.path_to_profiles)}")
+	log(f"parsing {csi_path(cfg.path_to_profiles)}")
 	profiles = profile_config.from_toml(cfg.path_to_profiles)
 
-	print_info(f"parsing {csi_path(cfg.path_to_hosts)}")
+	log(f"parsing {csi_path(cfg.path_to_hosts)}")
 	hosts = host_config.from_toml(cfg.path_to_hosts)
 
 	return build_provisioning_snapshot(
@@ -63,6 +80,7 @@ def load_snapshot(cfg: provisioning_config) -> provisioning_snapshot:
 		trusted_ca_certificate,
 		expand_admin_instructions(instructions, cfg.admin_name, cfg.admin_email),
 		generated_at=datetime.now().astimezone(),
+		ssh_ca_public_key=ssh_ca_public_key,
 	)
 
 
@@ -108,14 +126,16 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument('--force', action='store_true', help='Replace an existing output file')
 	args = parser.parse_args(argv)
 	try:
-		print_info(f"reading config from {csi_path(args.config)}")
 		cfg = provisioning_config.from_toml(args.config)
-		print_info(f"building config snapshot")
-		snapshot = load_snapshot(cfg)
-		print_info(f"rendering provisioning script from template")
-		script = render_script(read_resource('provisioning_script.py.in'), snapshot)
-		print_info(f"writing provisioning script to {csi_path(cfg.path_to_provisioning_script)}")
 		output = args.output if args.output is not None else cfg.path_to_provisioning_script
+		log = _info if output is not None and output != '-' else lambda *args: None
+		log(f"reading config from {csi_path(args.config)}")
+		log(f"building config snapshot")
+		snapshot = load_snapshot(cfg, log=log)
+		log(f"rendering provisioning script from template")
+		script = render_script(read_resource('provisioning_script.py.in'), snapshot)
+		destination = '<stdout>' if output is None or output == '-' else csi_path(output)
+		log(f"writing provisioning script to {destination}")
 		if output is None or output == '-':
 			sys.stdout.write(script)
 		else:
@@ -123,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
 				raise ValueError('Output path must not be empty')
 			path = Path(output).absolute()
 			write_script(path, script, force=args.force)
-			print_note(f'Provisioning script written to {csi_path(str(path))}')
+			_note(f'Provisioning script written to {csi_path(str(path))}')
 	except (OSError, ValueError, SyntaxError, error_base) as exc:
 		print_error(f'Provisioning failed: {str(exc.__class__.__name__)}, {exc}')
 		return 1

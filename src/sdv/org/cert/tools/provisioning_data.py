@@ -7,12 +7,14 @@ helps clients choose requests; the server still authorizes every request.
 from __future__ import annotations
 
 import json
+import base64
+import hashlib
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from sdv.org.cert.common.exceptions import error_base
 from sdv.org.cert.common.types import host_entry
-from sdv.org.cert.common.validation import validate_hostname
+from sdv.org.cert.common.validation import validate_hostname, validate_public_key
 from sdv.org.cert.client.config import comments as client_config_comments
 from sdv.org.cert.server.config import provisioning_config
 from sdv.org.cert.server.hosts import host_config
@@ -43,6 +45,7 @@ class provisioning_snapshot:
 	generated_at: str
 	cert_service_hostname: str
 	cert_service_port: int
+	ssh_ca_fingerprint_prefix: str
 	namespace: str
 	trusted_ca_certificate: str
 	admin_name: str
@@ -65,6 +68,7 @@ def build_provisioning_snapshot(
 	client_instructions: str,
 	*,
 	generated_at: datetime,
+	ssh_ca_public_key: str,
 ) -> provisioning_snapshot:
 	"""Build a deterministic snapshot; callers load files and provide the clock."""
 	if generated_at.utcoffset() is None:
@@ -74,6 +78,10 @@ def build_provisioning_snapshot(
 		raise error_provisioning_data('Certificate service port must be in 1..65535')
 	if not cfg.namespace:
 		raise error_provisioning_data('SSHSIG namespace must not be empty')
+	validate_public_key(ssh_ca_public_key)
+	key_parts = ssh_ca_public_key.strip().split(maxsplit=2)
+	# SHA-256 over the SSH public-key wire blob, as in ssh-keygen's fingerprint.
+	ssh_ca_fingerprint = hashlib.sha256(base64.b64decode(key_parts[1])).hexdigest()
 
 	principal_profiles = {}
 	resolved_hosts = {}
@@ -119,6 +127,7 @@ def build_provisioning_snapshot(
 		generated_at=generated_at.isoformat(timespec='seconds'),
 		cert_service_hostname=cfg.cert_service_hostname,
 		cert_service_port=cfg.port,
+		ssh_ca_fingerprint_prefix=ssh_ca_fingerprint[:16],
 		namespace=cfg.namespace,
 		trusted_ca_certificate=trusted_ca_certificate,
 		admin_name=cfg.admin_name,

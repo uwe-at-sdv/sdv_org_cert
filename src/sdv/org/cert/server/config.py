@@ -123,6 +123,7 @@ class provisioning_config:
 	admin_email: str
 	namespace: str
 	path_to_provisioning_script: str | None = None
+	path_to_ssh_ca_public_key: str | None = None
 
 	@classmethod
 	def from_toml(cls, path_to_toml: str) -> "provisioning_config":
@@ -133,6 +134,11 @@ class provisioning_config:
 		network = a.require_section(data, "network")
 		provisioning = a.require_section(data, "provisioning")
 		cert = a.require_section(data, "cert")
+		path_to_ssh_ca_public_key = None
+		if "path_to_ssh_ca_public_key" in paths:
+			path_to_ssh_ca_public_key = a.require_str(paths, "path_to_ssh_ca_public_key")
+		elif "path_to_ssh_ca" in paths:
+			path_to_ssh_ca_public_key = a.require_str(paths, "path_to_ssh_ca") + ".pub"
 		output = None
 		if "path_to_provisioning_script" in provisioning:
 			output = a.require_str(provisioning, "path_to_provisioning_script")
@@ -150,11 +156,14 @@ class provisioning_config:
 			admin_email=a.require_str(provisioning, "admin_email"),
 			namespace=a.require_str(cert, "namespace"),
 			path_to_provisioning_script=output,
+			path_to_ssh_ca_public_key=path_to_ssh_ca_public_key,
 		)
 
 	def ensure_paths(self) -> None:
 		ensure_regular_files((self.path_to_trusted_ca_certificate, self.path_to_profiles,
 			self.path_to_hosts))
+		if self.path_to_ssh_ca_public_key is not None:
+			ensure_regular_files((self.path_to_ssh_ca_public_key,))
 		if self.path_to_client_instructions is not None:
 			ensure_regular_files((self.path_to_client_instructions,))
 

@@ -38,6 +38,7 @@ def script(tmp_path, monkeypatch, ca):
     data = {
         'format_version': 1, 'trusted_ca_certificate': ca,
         'cert_service_hostname': 'cert.example.org', 'cert_service_port': 31820,
+        'ssh_ca_fingerprint_prefix': '0123456789abcdef',
         'namespace': 'sdv-test',
         'client_config_comments': {'device': 'Device comment.', 'tls_server_name': 'TLS comment.',
                                   'path_to_private_key': 'Private key comment.\nKeep it private.'},
@@ -96,6 +97,9 @@ def test_first_run_and_idempotent_repeat(script, capsys):
     assert installed_config.device == 'notebook'
     assert installed_config.default_principal == 'admin'
     assert installed_config.path_to_root_certificate == str(ca_path(home))
+    expected_certificate = str(
+        home / '.ssh/id_ed25519_alice_notebook_admin_via_cert.example.org_0123456789abcdef-cert.pub')
+    assert installed_config.principals['admin'].path_to_certificate == expected_certificate
     assert ca_path(home).read_text() == module.provisioning_data['trusted_ca_certificate']
     assert set(installed_config.principals) == {'admin'}
     assert installed_config.namespace == 'sdv-test'
@@ -110,7 +114,7 @@ def test_first_run_and_idempotent_repeat(script, capsys):
     assert generated_ssh.startswith('# managed by sdv-org-cert-provisioning v1\n')
     assert 'Host neoguul\n' in generated_ssh
     assert 'IdentityFile "' + str(home / '.ssh/id_ed25519_alice_notebook_admin') + '"' in generated_ssh
-    assert 'CertificateFile "' + str(home / '.ssh/id_ed25519_alice_notebook_admin-cert.pub') + '"' in generated_ssh
+    assert 'CertificateFile "' + expected_certificate + '"' in generated_ssh
     if shutil.which('ssh'):
         effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'), 'neoguul'],
                                    check=True, capture_output=True, text=True).stdout
@@ -118,7 +122,7 @@ def test_first_run_and_idempotent_repeat(script, capsys):
         assert 'port 22\n' in effective
         assert 'user alice\n' in effective
         assert 'identityfile ' + str(home / '.ssh/id_ed25519_alice_notebook_admin') + '\n' in effective
-        assert 'certificatefile ' + str(home / '.ssh/id_ed25519_alice_notebook_admin-cert.pub') + '\n' in effective
+        assert 'certificatefile ' + expected_certificate + '\n' in effective
     assert module.main(args()) == 0
     assert {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files} == before
     result = capsys.readouterr()
@@ -333,6 +337,8 @@ def test_service_hostnames_keep_separate_ca_files_and_saved_configs(script):
     assert saved_config.read_bytes() != generated_config.read_bytes()
     assert f'path_to_root_certificate = "{first_ca}"' in saved_config.read_text()
     assert f'path_to_root_certificate = "{second_ca}"' in generated_config.read_text()
+    assert 'admin_via_cert.example.org_0123456789abcdef-cert.pub' in saved_config.read_text()
+    assert 'admin_via_cert.neoguul.example.org_0123456789abcdef-cert.pub' in generated_config.read_text()
 
 
 def test_interruption_reports_completed_changes(script, monkeypatch, capsys):

@@ -59,6 +59,12 @@ python3 setup-cert.py --account alice --device notebook
 It prepares `~/.ssh`, `~/.sdv_org_cert`, an Ed25519 authentication key ending in
 `_perm`, a key for the recommended role, and
 `~/.sdv_org_cert/root-ca-<cert-service-hostname>.crt`.
+Each role certificate path also includes `via_<cert-service-hostname>_<fp>`,
+where `<fp>` is the first 8 bytes of the SSH user CA SHA-256 fingerprint, written
+as 16 lowercase hex characters. The private/public key paths do not include this
+suffix. The generator reads the SSH CA public key from `path_to_ssh_ca_public_key`
+or the conventional `path_to_ssh_ca.pub` path; it never includes that public key
+or the private CA key in the generated script.
 Use `--principal` to select another offered role; repeat to add roles.
 Account/device defaults come from the local user/hostname on first execution
 and are then preserved in `provisioning-state.json`. An explicit conflicting

@@ -11,10 +11,12 @@ from sdv.org.cert.tools import gen_provisioning_script as generator
 @pytest.fixture
 def provisioning_file(tmp_path):
     paths = {}
-    for name in ('trusted_ca_certificate', 'profiles', 'hosts', 'client_instructions'):
+    for name in ('trusted_ca_certificate', 'profiles', 'hosts', 'client_instructions', 'ssh_ca_public_key'):
         path = tmp_path / name
         path.write_text('test content')
         paths['path_to_' + name] = str(path)
+    Path(paths['path_to_ssh_ca_public_key']).write_text(
+        'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKvvR4WWPF3FbcLZkiai363+3w8CMYd0Fo5/G+L3Zqow ca@test\n')
     Path(paths['path_to_profiles']).write_text('[accounts]\n[profiles]\n')
     Path(paths['path_to_hosts']).write_text('[hosts.neoguul]\nhostname="localhost"\nport=22\n')
     path = tmp_path / 'config.toml'
@@ -47,7 +49,8 @@ def test_provisioning_required_fields(provisioning_file, node):
 
 
 @pytest.mark.parametrize('node', ['path_to_trusted_ca_certificate', 'path_to_profiles',
-                                  'path_to_hosts', 'path_to_client_instructions'])
+                                  'path_to_hosts', 'path_to_client_instructions',
+                                  'path_to_ssh_ca_public_key'])
 def test_provisioning_checks_its_own_files(provisioning_file, node):
     cfg = provisioning_config.from_toml(str(provisioning_file))
     Path(getattr(cfg, node)).unlink()

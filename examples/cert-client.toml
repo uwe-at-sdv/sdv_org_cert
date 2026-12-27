@@ -24,7 +24,8 @@ namespace = "sdv_ssh"
 profile = "office"
 path_to_private_key = "~/.ssh/id_ed25519_alice_notebook_office"
 path_to_public_key = "~/.ssh/id_ed25519_alice_notebook_office.pub"
-path_to_certificate = "~/.ssh/id_ed25519_alice_notebook_office-cert.pub"
+# The 16-hex-character suffix is generated from the SSH user CA fingerprint.
+path_to_certificate = "~/.ssh/id_ed25519_alice_notebook_office_via_cert.example.org_0123456789abcdef-cert.pub"
 default_validity_sec = 43200
 max_validity_sec = 43200
 # Connection hints for SSH setup, NOT a restriction embedded in the certificate.

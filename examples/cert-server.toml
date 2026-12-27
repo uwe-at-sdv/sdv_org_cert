@@ -5,6 +5,9 @@ debug = false
 path_to_nonce_cache = "/var/lib/sdv-org-cert/nonces.sqlite3"
 path_to_ssh_keygen = "/usr/bin/ssh-keygen"
 path_to_ssh_ca = "/etc/sdv/org/cert/ssh_user_ca"
+# Public half used by the provisioning generator to identify the certificate issuer.
+# Defaults to path_to_ssh_ca + ".pub" when omitted.
+# path_to_ssh_ca_public_key = "/etc/sdv/org/cert/ssh_user_ca.pub"
 path_to_allowed_signers = "/etc/sdv/org/cert/allowed_signers"
 path_to_server_certificate_chain = "/etc/sdv/org/cert/server-chain.pem"
 path_to_server_private_key = "/etc/sdv/org/cert/server-key.pem"
