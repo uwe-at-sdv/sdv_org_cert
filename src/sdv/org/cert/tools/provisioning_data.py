@@ -13,6 +13,7 @@ from datetime import datetime
 from sdv.org.cert.common.exceptions import error_base
 from sdv.org.cert.common.types import host_entry
 from sdv.org.cert.common.validation import validate_hostname
+from sdv.org.cert.client.config import comments as client_config_comments
 from sdv.org.cert.server.config import provisioning_config
 from sdv.org.cert.server.hosts import host_config
 from sdv.org.cert.server.profiles import profile_config
@@ -48,6 +49,7 @@ class provisioning_snapshot:
 	admin_email: str
 	accounts: dict[str, provisioning_account]
 	client_instructions: str
+	client_config_comments: dict[str, str]
 
 	def to_json(self) -> str:
 		# Explicit public fields above form the export boundary. In particular,
@@ -123,4 +125,5 @@ def build_provisioning_snapshot(
 		admin_email=cfg.admin_email,
 		accounts=accounts,
 		client_instructions=client_instructions,
+		client_config_comments=dict(client_config_comments),
 	)

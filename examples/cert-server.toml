@@ -9,12 +9,26 @@ path_to_allowed_signers = "/etc/sdv/org/cert/allowed_signers"
 path_to_server_certificate_chain = "/etc/sdv/org/cert/server-chain.pem"
 path_to_server_private_key = "/etc/sdv/org/cert/server-key.pem"
 path_to_profiles = "/etc/sdv/org/cert/profiles.toml"
+# Only needed by the provisioning generator, not by the running service.
+path_to_hosts = "/etc/sdv/org/cert/hosts.toml"
+path_to_trusted_ca_certificate = "/etc/sdv/org/cert/root-ca.crt"
+# Optional override; omit to use the packaged client instructions.
+path_to_client_instructions = "/etc/sdv/org/cert/client_instructions"
 
 [network]
 host = "127.0.0.1"
+# Client-facing name, used by provisioning rather than by the server listener.
+cert_service_hostname = "cert.example.org"
 port = 31820
 max_length_of_request = 8192
 max_clock_skew_sec = 30
 
 [cert]
 namespace = "sdv_ssh"
+
+[provisioning]
+# This entire section may be omitted for service-only installations.
+admin_name = "Certificate administrator"
+admin_email = "admin@example.com"
+# Optional absolute output path; --output overrides it, --output - uses stdout.
+# path_to_provisioning_script = "/srv/provisioning/setup-cert.py"

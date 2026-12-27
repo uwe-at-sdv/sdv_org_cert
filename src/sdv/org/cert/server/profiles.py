@@ -12,13 +12,10 @@ from sdv.org.cert.common.exceptions import (
 	error_unknown_extension_in_config,
 	error_unknown_node_in_config,
 	error_no_such_profile,
+	error_invalid_profile_config,
 	)
 from sdv.org.cert.common.validation import (
-	require_list_of_str_in_config,
-	require_bool_in_config,
-	require_int_in_config,
-	require_str_in_config,
-	require_dict_in_config,
+	accessor,
 	validate_identifier,
 	)
 from typing import Any, Final
@@ -36,6 +33,7 @@ class profile:
 	name: str
 	allowed_accounts: frozenset[str]
 	allowed_principals: frozenset[str]
+	# Provisioning connection hints only; not an authorization restriction.
 	allowed_hosts: frozenset[str]
 	max_validity_sec: int
 	enabled_extensions: tuple[str, ...]
@@ -45,34 +43,36 @@ class profile:
 		if "*" not in self.allowed_accounts and req.account not in self.allowed_accounts:
 			raise error_unauthorized(f"Account '{req.account}' not allowed for profile '{self.name}'")
 
-		if "*" not in self.allowed_principals and req.principal not in self.allowed_principals:
+		if req.principal not in self.allowed_principals:
 			raise error_unauthorized(f"Principal '{req.principal}' not allowed for profile '{self.name}'")
-
-		if "*" not in self.allowed_hosts and req.target_host not in self.allowed_hosts:
-			raise error_unauthorized(f"Target host '{req.target_host}' not allowed for profile '{self.name}'")
 
 		if req.validity_sec > self.max_validity_sec:
 			raise error_integer_out_of_bounds("validity_sec", 10, self.max_validity_sec)
 
+@dataclass(frozen=True)
+class account_entry:
+	allowed_principals: frozenset[str]
+	recommended_principal: str | None
 
 @dataclass(frozen=True)
 class profile_config:
 	profiles: dict[str, profile]
-	accounts: dict[str, frozenset[str]]
+	accounts: dict[str, account_entry]
 
 	def authorize(self, req: Any) -> profile:
 		"""Both account permissions and profile permissions must allow the request."""
 		prf = self.profiles.get(req.profile)
 		if prf is None:
 			raise error_no_such_profile(req.profile)
-		principals = self.accounts.get(req.account)
-		if principals is None or req.principal not in principals:
+		account = self.accounts.get(req.account)
+		if account is None or req.principal not in account.allowed_principals:
 			raise error_unauthorized(f"Principal '{req.principal}' not allowed for account '{req.account}'")
 		prf.authorize(req)
 		return prf
 
 	@classmethod
 	def from_toml(cls,path_to_toml: str) -> "profile_config":
+		a = accessor(path_to_toml)
 		with open(path_to_toml,"rb") as fin:
 			data = tomllib.load(fin)
 			for node in data:
@@ -81,55 +81,90 @@ class profile_config:
 # Account rights are explicit, without wildcards. Empty lists deny all roles.
 			if "accounts" not in data:
 				raise error_missing_section_in_config(path_to_toml, "accounts")
-			section_accounts = require_dict_in_config(path_to_toml, data, "accounts")
-			account_permissions: dict[str, frozenset[str]] = {}
+			section_accounts = a.require_dict(data, "accounts")
+			account_entries: dict[str, account_entry] = {}
 			for name in section_accounts:
 				validate_identifier(name)
-				account = require_dict_in_config(path_to_toml, section_accounts, name)
-				for node in account:
-					if node != "allowed_principals":
+# node account
+				node_account = a.require_dict(section_accounts, name)
+				for node in node_account:
+					if node not in ("allowed_principals", "recommended_principal"):
 						raise error_unknown_node_in_config(path_to_toml, f"accounts.{name}.{node}")
-				values = require_list_of_str_in_config(path_to_toml, account, "allowed_principals")
-				for principal in values:
+# node allowed principals
+				node_allowed_principals = a.require_list_of_str(node_account, "allowed_principals")
+				for principal in node_allowed_principals:
 					validate_identifier(principal)
-				account_permissions[name] = frozenset(values)
+					if principal == "perm":
+						raise error_invalid_profile_config(path_to_toml,
+							f"accounts.{name}.allowed_principals: 'perm' is reserved for authentication keys")
+				allowed_principals = frozenset(node_allowed_principals)
+				recommended_principal: str | None
+				if "recommended_principal" in node_account:
+					recommended_principal = a.require_str(node_account, "recommended_principal")
+					validate_identifier(recommended_principal)
+					if recommended_principal not in allowed_principals:
+						raise error_invalid_profile_config(path_to_toml,
+							f"accounts.{name}.recommended_principal must belong to allowed_principals")
+				elif len(allowed_principals) > 1:
+					raise error_invalid_profile_config(path_to_toml,
+						f"accounts.{name}.recommended_principal is required for multiple allowed_principals")
+				else:
+# A single role is the implicit recommendation; disabled accounts have none.
+					recommended_principal = next(iter(allowed_principals), None)
+				account_entries[name] = account_entry(allowed_principals, recommended_principal)
+
 # Mandatory section "[profiles]"
 			section_profiles = data.get("profiles")
 			if section_profiles is None:
 				raise error_missing_section_in_config(path_to_toml,"profiles")
-			section_profiles = require_dict_in_config(path_to_toml, data, "profiles")
+			section_profiles = a.require_dict(data, "profiles")
 # Collect profiles here.
 			parsed: dict[str, profile] = {}
+			principal_profiles: dict[str, str] = {}
 			
-			for name, prf in section_profiles.items():
+			for name in section_profiles:
 				validate_identifier(name)
-				prf = require_dict_in_config(path_to_toml, section_profiles, name)
+				node_profile = a.require_dict(section_profiles, name)
 
 # Make sure no other sections are present in the configuration.
-				for node in prf:
+				for node in node_profile:
 					if node not in {"allowed_accounts", "allowed_principals", "allowed_hosts",
 						"max_validity_sec", "extensions", "force-command"}:
 						raise error_unknown_node_in_config(path_to_toml, f"profiles.{name}.{node}")
 
-				accounts = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_accounts"))
-				principals = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_principals"))
-				hosts = frozenset(require_list_of_str_in_config(path_to_toml,prf,"allowed_hosts"))
+				accounts = frozenset(a.require_list_of_str(node_profile,"allowed_accounts"))
+				principals = frozenset(a.require_list_of_str(node_profile,"allowed_principals"))
+				if not principals:
+					raise error_invalid_profile_config(path_to_toml,
+						f"profiles.{name}.allowed_principals must contain at least one principal")
+				for principal in sorted(principals):
+					if principal == "perm":
+						raise error_invalid_profile_config(path_to_toml,
+							f"profiles.{name}.allowed_principals: 'perm' is reserved for authentication keys")
+					if principal == "*":
+						raise error_invalid_profile_config(path_to_toml,
+							f"profiles.{name}.allowed_principals does not allow wildcards")
+					validate_identifier(principal)
+					if principal in principal_profiles:
+						raise error_invalid_profile_config(path_to_toml,
+							f"Principal '{principal}' belongs to both profiles "
+							f"'{principal_profiles[principal]}' and '{name}'")
+					principal_profiles[principal] = name
+				hosts = frozenset(a.require_list_of_str(node_profile,"allowed_hosts"))
 
-				max_validity_sec = int(require_int_in_config(path_to_toml,prf,"max_validity_sec"))
-				if not 10 <= max_validity_sec <= 365 * 24 * 60 * 60:
-					raise error_integer_out_of_bounds("validity_sec",10,365 * 24 * 60 * 60)
+				max_validity_sec = int(a.require_int_in_range(node_profile,"max_validity_sec",10,365 * 24 * 60 * 60))
 
-				subsection_extensions = require_dict_in_config(path_to_toml,prf,"extensions")
+				subsection_extensions = a.require_dict(node_profile,"extensions")
 
 				enabled: list[str] = []
 				for ext_name in subsection_extensions:
-					is_enabled = require_bool_in_config(path_to_toml,subsection_extensions,ext_name)
+					is_enabled = a.require_bool(subsection_extensions,ext_name)
 					if ext_name not in KNOWN_EXTENSIONS:
 						raise error_unknown_extension_in_config(path_to_toml,ext_name)
 					if is_enabled:
 						enabled.append(ext_name)
 
-				force_cmd = require_str_in_config(path_to_toml,prf,"force-command")
+				force_cmd = a.require_str(node_profile,"force-command")
 
 				parsed[name] = profile(
 					name=name,
@@ -141,7 +176,14 @@ class profile_config:
 					force_command=force_cmd,
 					)
 
-			return cls(profiles=parsed, accounts=account_permissions)
+# Resolve references only after all profiles are known; TOML order is irrelevant.
+			for account_name, entry in account_entries.items():
+				for principal in sorted(entry.allowed_principals):
+					if principal not in principal_profiles:
+						raise error_invalid_profile_config(path_to_toml,
+							f"accounts.{account_name}.allowed_principals references "
+							f"undefined principal '{principal}'")
+			return cls(profiles=parsed, accounts=account_entries)
 
 the_profile_config: profile_config | None = None
 

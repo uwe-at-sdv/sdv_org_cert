@@ -45,7 +45,8 @@ def test_missing_config_returns_error(tmp_path, capsys):
 
 
 @pytest.mark.skipif(shutil.which('openssl') is None, reason='openssl needed for temporary TLS credentials')
-def test_tls_server_stops_cleanly_with_systemd_signal(tmp_path):
+@pytest.mark.parametrize("provisioning_fields", [False, True])
+def test_tls_server_stops_cleanly_with_systemd_signal(tmp_path, provisioning_fields):
 	key = tmp_path / 'tls.key'
 	cert = tmp_path / 'tls.crt'
 	subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
@@ -60,9 +61,12 @@ def test_tls_server_stops_cleanly_with_systemd_signal(tmp_path):
 		path_to_ssh_ca=str(key), path_to_allowed_signers=str(registry),
 		path_to_server_certificate_chain=str(cert), path_to_server_private_key=str(key),
 		path_to_profiles=str(profiles))
+	if provisioning_fields:
+		paths.update(path_to_trusted_ca_certificate="/missing/root.crt",
+			path_to_client_instructions="/missing/instructions", path_to_hosts="/missing/hosts.toml")
 	config.write_text('[general]\ndebug=false\n[paths]\n' +
 		'\n'.join(f'{name}={json.dumps(value)}' for name, value in paths.items()) +
-		'\n[network]\nhost="127.0.0.1"\nport=0\nmax_length_of_request=8192\nmax_clock_skew_sec=30\n[cert]\nnamespace="test"\n')
+		'\n[network]\nhost="127.0.0.1"\nport=0\nmax_length_of_request=8192\nmax_clock_skew_sec=30\n[cert]\nnamespace="test"\n' + ('[provisioning]\nadmin_name=[]\nadmin_email=false\n' if provisioning_fields else ''))
 	command = [sys.executable, '-u', '-m', 'sdv.org.cert.server.main', '--config', str(config)]
 	checked = subprocess.run(command + ['--check-config'], capture_output=True, text=True, timeout=10)
 	assert checked.returncode == 0, checked.stderr

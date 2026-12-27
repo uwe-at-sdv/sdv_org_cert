@@ -9,16 +9,19 @@ ssh-keygen ueberschrieben werden kann. Einfachste Loesung: Individueller
 Name wie id_ed25519_<user>_<host>_perm[.pub]
 
 Das P-Skript sieht nach, ob es den Key schon gibt. Falls nein, erzeugt
-es ihn und schreibt eine Nachtricht ins Terminal:
+es ihn und schreibt eine Nachricht ins Terminal:
 ----------------->8---------------------------------------------
 Hat geklappt! Schick nun das File
-/home/<user>/.ssh/id_ed25519_<user>_<host>_perm[.pub]
+/home/<user>/.ssh/id_ed25519_<user>_<host>_perm.pub
 per Email an <admin>@sci-d-vis.com
 oder tu es nach /server/tmp (Server mounten nicht vergessen!)
 -----------------8<---------------------------------------------
 
 <user> und <host> stehen da im Namen, damit der Admin die Files
-unterscheiden kann. Es geht um den lokalen User und den Clienthost.
+unterscheiden kann. Es geht um den lokalen User und den Clienthost.,
+also sinngemaess $USER und $HOST des Aufrufers des P-Scripts.
+
+
 
 2. Erzeuge ein Verzeichnis ~/.sdv-org-cert falls  noch nicht vorhanden.
 
@@ -82,5 +85,362 @@ Durch Analyse der Profiles weiss das Generatorskript, welche Hosts und welche
 Principals fuer jeden User in Frage kommen.
 
 
+Codex' Einschaetzung nach dem erstem Entwurf
+--------------------------------------------
+
+  Vor dem Ausbau würde ich einige Verträge präzisieren:
+
+  1. Aus den bisherigen Daten lässt sich noch nicht die gesamte Clientkonfiguration ableiten.
+     allowed_hosts enthält logische Zielnamen, aber weder deren SSH-Adresse noch Port oder Loginbenutzer. Auch die Bind-Adresse des Zertifikatsservers ist nicht automatisch dessen vom Client erreichbare Adresse oder TLS-Name. Dafür braucht ihr zusätzliche Provisioning-Daten, gerne in derselben Konfigurationsdatei.
+     Insbesondere sind lokaler Benutzer, authentifizierter Account und SSH-Zielbenutzer nicht zwingend identisch.
+
+     Praezisierung (2026-12-26): Das Rollenmodell entschaerft die Zuordnung der
+     SSH-Loginbenutzer. Beispiel: Account uwe authentifiziert sich beim Signier-
+     server und erhaelt ein Zertifikat mit Principal admin. Dasselbe Zertifikat
+     kann fuer uwe@neoguul und ldpk@neoguul verwendet werden, sofern auf neoguul
+     sowohl /etc/ssh/auth_principals/uwe als auch /etc/ssh/auth_principals/ldpk
+     den Principal admin erlauben (mit entsprechendem CA-Vertrauen und
+     AuthorizedPrincipalsFile). Principal ist eine Rolle, kein Loginbenutzer.
+
+     Im erzeugten SSH-Hosteintrag kann User standardmaessig dem Accountnamen
+     entsprechen. ssh ldpk@neoguul waehlt explizit einen anderen Loginbenutzer;
+     IdentityFile und CertificateFile desselben Hosteintrags gelten weiterhin.
+     Ein zweites Zertifikat oder --users beim Zertifikatsabruf ist dafuer nicht
+     erforderlich. Die Zielserver entscheiden, welche lokalen Konten die Rolle
+     akzeptieren. Die Clientkonfiguration muss diese Berechtigungen nicht spiegeln.
+     Separate Aliase/Tunnelvorgaben fuer verschiedene Loginbenutzer koennen
+     spaeter als reine Bedienungshilfe hinzukommen.
+
+     Vorschlag fuer die weiterhin benoetigten Verbindungsdaten:
+     /etc/sdv/org/cert/hosts.toml bildet Hostsymbole auf SSH-Adressen und Ports ab,
+     etwa [hosts.neoguul] mit hostname="abc123.dyndns.org" und port=22.
+     Der Generator verknuepft Accountrechte, Principal-Zuordnung, Profilfreigaben
+     und diese Hostdaten. Explizit erlaubte, aber dort unbekannte Hosts sollen
+     einen Provisioning-Fehler ergeben; bei allowed_hosts=["*"] koennen alle
+     dort definierten Ziele angeboten werden.
+
+     Davon getrennt bleiben erreichbare Adresse, Port und TLS-Name des
+     Zertifikatsdienstes. Sie lassen sich weder aus dem SSH-Loginbenutzer noch
+     automatisch aus der serverseitigen Bind-Adresse ableiten.
+
+  2. Provisioning-Dateien sollten keine Startvoraussetzung des Servers werden.
+     In server/config.py (src/sdv/org/cert/server/config.py:94) prüft ensure_paths() jetzt auch die Clientanleitung. Damit könnte eine fehlende Anleitung den Signierdienst lahmlegen. Ich würde dieselbe Configdatei beibehalten, aber Dienstkonfiguration und Provisioning-Konfiguration getrennt laden beziehungsweise
+     prüfen.
+
+     [Umgesetzt 2026-12-26: Gleiche TOML-Datei, getrennte Loader config und
+     provisioning_config in server/config.py. Dienststart/--check-config
+     verlangen nur Betriebsdaten und Betriebsdateien. Generator verlangt
+     Vertrauensanker, Profil-/Hostdatei, Clientanleitung, cert_service_hostname,
+     Port und Adminkontakt; keine privaten CA-/TLS-Schluessel oder Nonce-DB.
+     Fehlende Provisioning-Dateien verhindern den Dienststart nicht mehr.
+     Getrennte Loader/Dateipruefungen und echter Service-Start sind getestet.]
+
+  3. „Erster Principal ist empfohlen“ funktioniert, braucht aber einen eindeutigen Vertrag.
+     Deine Umstellung auf eine Liste erhält die Reihenfolge; die Annotationen stehen allerdings noch auf frozenset. Ein tuple[str, ...] wäre geordnet und unveränderlich. Außerdem muss der Generator leere Accountlisten behandeln – [0] scheitert dort. Bei der Auswahl muss zusätzlich passen, dass das zugehörige Profil
+     den Account tatsächlich zulässt. Alternativ wäre ein explizites recommended_principal leichter erkennbar als die besondere Bedeutung der Listenreihenfolge.
+
+     [ja. Wir fuehren recommended_principal ein. Es ist obligatorisch, falls allowed_principals mehr als einen Eintrag hat, sonst optional]
+
+  4. Authentifizierungsschlüssel und Zertifikatsschlüssel getrennt planen.
+     Der eigens benannte _perm-Schlüssel ist eine gute Idee. In der erzeugten Clientkonfiguration muss dann auch genau dieser Pfad stehen; im Plan steht noch ~/.ssh/id_ed25519. Für IdentityFile und CertificateFile braucht es zusätzlich eine Entscheidung über den Schlüssel, der zertifiziert werden soll. Und in der
+     Anleitung unbedingt ausschließlich .pub nennen – nicht [.pub], weil das auch den privaten Schlüssel einschließt.
+
+     Festlegung (2026-12-26): Zwei getrennte Schluesselzwecke:
+     - Langlebiger _perm-Schluessel fuer die Authentifizierung der Requests;
+       path_to_sign_key muss auf diesen tatsaechlich erzeugten Schluessel zeigen.
+     - Eigener zu zertifizierender Schluessel je Account, Clientgeraet und Rolle.
+       Namensschema: id_<keytype>_<account>_<clienthost>_<principal>.
+       clienthost bezeichnet das Geraet des Anwenders, NICHT target_host.
+       account ist die Identitaet beim Signierserver, nicht zwingend der lokale
+       Benutzername oder der SSH-Loginbenutzer auf dem Zielserver.
+
+     Beispiel fuer alice auf ihrem Notebook mit Rolle office:
+       id_ed25519_alice_notebook_office           (privater Schluessel)
+       id_ed25519_alice_notebook_office.pub       (Public Key)
+       id_ed25519_alice_notebook_office-cert.pub  (ausgestelltes Zertifikat)
+
+     IdentityFile und CertificateFile muessen auf dieses zusammengehoerige
+     Paar zeigen. Das Namensschema legt bewusst einen eigenen Schluessel je
+     Rolle fest; technisch waeren mehrere Rollenzertifikate fuer denselben
+     Schluessel moeglich. Eine Rolle kann weiterhin mehrere Zielhosts und
+     SSH-Loginbenutzer bedienen, sofern deren Principal-Zuordnungen das erlauben.
+
+     Fuer die spaetere Verwaltung ist der Dateiname nur eine Orientierung:
+     Eine noch zu entwerfende Datenbank soll Schluesselfingerprint, Account,
+     Clientgeraet und ausgestellte Zertifikate verknuepfen. Namen koennen sich
+     aendern oder mehrfach vorkommen; die Zuordnung darf nicht allein vom
+     Dateinamen abhaengen. Auch die Beziehung zum _perm-Schluessel erfassen.
+
+     Bei Verlust eines Geraets muessen zwei Schritte moeglich sein:
+     - Dessen Authentifizierungsschluessel aus allowed_signers entfernen bzw.
+       sperren, damit keine weiteren Zertifikate bezogen werden koennen.
+     - Bereits ausgestellte Zertifikate bzw. deren Schluessel auf den SSH-
+       Zielhosts sperren. Ein Eintrag in der Verwaltungsdatenbank allein macht
+       ein Zertifikat dort nicht ungueltig. Verteilung und Durchsetzung dieser
+       Sperren sind eine separate, spaeter zu implementierende Funktion.
+
+  5. Wiederholtes Ausführen sollte ausdrücklich vorgesehen sein.
+     Vorhandene Schlüssel erhalten, unvollständige Schlüsselpaare erkennen und bestehende SSH-Konfiguration nicht pauschal überschreiben. Ein eigener verwalteter Dateiname unter config.d passt dafür gut. Den eingebetteten Vertrauensanker sollte das Skript bei Änderungen ebenfalls nicht unbemerkt ersetzen. Das
+     verteilte Skript selbst braucht einen vertrauenswürdigen Verteilweg, weil es diesen Vertrauensanker installiert.
+
+     [ja, machen und testen wir in der finalen Version des Generators und Templates.]
 
 
+
+Umsetzungsstand account_entry / recommended_principal (2026-12-25)
+----------------------------------------------------------------
+- profiles.py erzeugt account_entry mit allowed_principals als frozenset.
+- Mehrere unterschiedliche Principals: recommended_principal ist Pflicht.
+- Genau ein Principal: fehlende Empfehlung wird auf diesen gesetzt.
+- Keine Principals: keine Empfehlung (None); explizite Empfehlung unzulaessig.
+- Explizite Empfehlung muss ein Identifier und Mitglied der erlaubten Menge sein.
+- authorize() nutzt allowed_principals; Empfehlung begrenzt keine Berechtigung.
+- Generator nutzt recommended_principal statt Listenposition 0 und laesst
+  Accounts ohne Empfehlung aus. Import fuehrt den Generator nicht mehr aus.
+- Loader, Autorisierung und Empfehlungsabbildung sind getestet. Der restliche
+  Provisioning-Generator bleibt ein Entwurf; insbesondere Template-Ausgabe und
+  clientseitige Einrichtung sind damit noch nicht fertiggestellt.
+
+
+Konkreter Implementierungsplan (2026-12-26)
+==========================================
+
+Die Architektur ist ausreichend entschieden, um mit der Umsetzung zu beginnen.
+Die folgenden Vorschlaege fuer Defaults sind noch keine beschlossenen Aenderungen.
+Fruehere Skizzen oben bleiben als Entstehungsgeschichte erhalten; insbesondere
+Pfadnamen und die Beispielkonfiguration muessen vor der Umsetzung vereinheitlicht
+werden. Zuerst Datenmodell und Generator, danach schreibende Clientoperationen.
+
+Noch festzulegende Details und vorgeschlagene Startwerte
+-------------------------------------------------------
+
+A. Clientverzeichnis: Vorschlag ~/.sdv_org_cert beibehalten, weil der bestehende
+   Client dort liest. Der Plan verwendet noch ~/.sdv-org-cert. Keinen zweiten
+   Ort ohne explizite Migration einfuehren.
+B. Identitaet: Defaultaccount aus lokalem Benutzer, aber --account als Override
+   fuer abweichende Namen; --device als Override fuer den Clientgeraetenamen.
+   Erste Ausfuehrung zeigt beide Werte an. Wiederholungen verwenden die bereits
+   gespeicherte Identitaet, damit ein Hostnamewechsel keine neuen Keys erzeugt.
+   Namen als sichere Dateinamenbestandteile validieren; keine stille, eventuell
+   kollidierende Ersetzung ungueltiger Zeichen. Nicht per sudo ausfuehren.
+C. Schluesselerzeugung: zunaechst Ed25519-Dateischluessel. Passphrase-Verhalten
+   vor Umsetzung entscheiden: Vorschlag interaktive ssh-keygen-Abfrage und
+   Nutzung von ssh-agent. Nicht still eine leere Passphrase erzwingen.
+   Hardwarehandles und Schluesselrotation sind spaetere Erweiterungen.
+D. Rollenauswahl: Vorschlag standardmaessig nur recommended_principal einrichten;
+   --principal erlaubt die explizite Auswahl einer anderen erlaubten Rolle.
+   Weitere Aufrufe duerfen weitere Rollen ergaenzen, ohne bestehende zu entfernen.
+E. SSH-Aliase: Bei mehreren Rollen fuer denselben Host duerfen nicht mehrere
+   widerspruechliche "Host neoguul"-Bloecke entstehen. Vorschlag: neoguul fuer
+   die empfohlene Rolle, neoguul-<principal> fuer weitere Rollen. Alle Aliase
+   vorab auf Kollisionen untereinander und mit verwalteten Eintraegen pruefen.
+F. Verteilung: Vorschlag ein gemeinsames Skript mit oeffentlichen Provisioning-
+   Daten aller freigegebenen Accounts; Auswahl lokal. Alternativ ein Artefakt je
+   Account, falls diese Organisationsdaten nicht an alle verteilt werden sollen.
+   Die lokale Auswahl ersetzt niemals serverseitige Authentifizierung/Autorisierung.
+
+Die Punkte A-F bestimmen die Clientbedienung und sollten vor den jeweiligen
+Clientschritten feststehen. Hosts-Loader, Datenableitung und Renderer koennen
+bereits unabhaengig davon implementiert und getestet werden.
+
+P1. Hosts-Datei und Provisioning-Datenmodell
+------------------------------------------
+- [x] hosts.toml-Loader fuer [hosts.<symbol>] mit hostname und port bauen;
+      Port bleibt obligatorisch (kein impliziter Default). Unbekannte Felder, ungueltige Symbole,
+      leere Adressen, Steuerzeichen und Ports ausserhalb 1..65535 ablehnen.
+      Keine frei ausfuehrbaren SSH-Optionen wie ProxyCommand aus der Datei laden.
+- [x] Gemeinsame Provisioning-Daten strukturieren: Formatversion, Generierungszeit,
+      Zertifikatsdienst-Hostname/Port, SSHSIG-Namespace, CA-Zertifikat, Adminkontakt,
+      Account, Empfehlung und waehlbare Rollen samt Profil, Hosts und Laufzeit.
+      Namespace aus [cert] ebenfalls ueber den Provisioning-Loader beziehen.
+- [x] Fuer jede Rolle ihr eindeutiges Profil nachschlagen; zusaetzlich pruefen,
+      ob das Profil den Account erlaubt. Hostauswahl auf hosts.toml abbilden;
+      explizite unbekannte Hostsymbole als Fehler, '*' auf dessen Eintraege aufloesen.
+- [x] Nicht nutzbare Empfehlung (Account im Profil ausgeschlossen oder keine
+      provisionierbaren Ziele) als klaren Fehler melden, nicht still ersetzen.
+      Accounts ohne Rollen nicht zur Einrichtung anbieten.
+- [x] Genau bestimmen, welche Laufzeit der Abruf als Default anfordert:
+      Profilmaximum als Default exportiert; kuerzere Zeit spaeter clientseitig optional.
+      Export ist ein Snapshot/Bedienungshilfe, keine dauerhaft gueltige Erlaubnis.
+- [x] Keine privaten Schluessel, serverinternen Schluesselpfade, allowed_signers-
+      Inhalte oder Nonce-Daten exportieren.
+Abnahme: Tests fuer Schnittmengen, Wildcards, fehlende Hosts, Empfehlungen und
+Trennung von SSH-Ziel und Zertifikatsdienst. Generator braucht keine Privatkeys.
+
+Umgesetzt: tools/provisioning_data.py leitet einen typisierten Snapshot ab.
+Das eigenstaendige Skript erhaelt JSON (Formatversion 1), keine Klassenimporte.
+Nicht nutzbare optionale Rollen werden ausgelassen, unbrauchbare Empfehlungen
+abgewiesen. Explizite unbekannte Hostnamen werden in allen Profilen geprueft,
+auch neben '*'. Exportierte Accounts/Rollen/Hosts sind stabil sortiert.
+[cert].namespace ist nun auch fuer den Provisioning-Loader obligatorisch.
+Der Generator verwendet den Snapshot bereits. Das Template zeigt die Daten
+vorerst nur an; Installation folgt spaeter. CLI und feste /tmp-Ausgabe bleiben P2.
+
+P2. Generator und Renderer fertigstellen
+----------------------------------------
+- [x] Generator in Laden/Pruefen, Datenableitung, Rendering und Ausgabe zerlegen.
+      Rendering als reine Funktion, ohne Dateioperationen oder globale Config.
+- [x] Genau eine Ersetzung der Templateplatzhalter; eingesetzte Texte nicht
+      erneut expandieren. Python-Literale sicher serialisieren, einschliesslich
+      Zitaten, Backslashes, Unicode und platzhalteraehnlichen Texten.
+- [x] Zweistufige Anleitungsexpansion festlegen: Adminkontakt beim Generieren,
+      lokale Pfade beim Ausfuehren. Ein verbleibender lokaler Platzhalter darf
+      im Adminschritt nicht versehentlich als Fehler gelten.
+- [x] Template und Anleitung als Paketressourcen via importlib.resources laden;
+      Paketdaten und Entry-Point in pyproject.toml ergaenzen.
+- [x] CLI: --config mit vorhandenem Default und --output fuer explizite Ausgabe.
+      Optionaler Default: [provisioning].path_to_provisioning_script (absolut).
+      --output ueberschreibt ihn; --output - erzwingt stdout. Ohne beide Angaben
+      Skript auf stdout; Diagnosen und Erfolgsmeldung mit Zielpfad auf stderr.
+      Bestehende Ausgabedatei nur mit expliziter Ersetzungsoption ueberschreiben;
+      Ausgabe atomar, kein festes /tmp/provisioning_script.py.
+- [x] Erzeugtes Skript vor Veroeffentlichung auf Python-Syntax pruefen.
+      Template und Generator haben main-Guards, keine Import-Seiteneffekte.
+Abnahme: Golden-/Inhaltstests, Sonderzeichen, fehlende Ressourcen, Ausgabe-
+konflikte und Erzeugung aus installiertem Wheel statt nur aus dem Checkout.
+
+Umgesetzt: sdv_org_cert_gen_provisioning_script mit --config, --output und
+--force. Standardanleitung und Template liegen unter tools/static und werden
+via importlib.resources geladen; eigene Anleitung optional. Dateiausgabe 0600
+ueber temporaere Datei im Zielverzeichnis, ohne --force atomar via link(),
+mit --force via replace(). Elternverzeichnis muss existieren. Syntaxpruefung
+vor Ausgabe; keine Ausfuehrung des Templates durch den Generator.
+Anleitung: Adminmakros einmal beim Generieren, lokale Makros bleiben bis P4.
+Abnahme: 336 Tests gruen, Wheel frisch gebaut/in separates Venv installiert;
+Konsolenbefehl und Ressourcen ausserhalb des Checkouts getestet, erzeugtes
+Skript mit Python -I -S ausgefuehrt. Lokaler alter build/-Inhalt kann veraltete
+Dateien ins Wheel einschleppen; Release-Builds aus sauberem Checkout bauen.
+
+P3. Client-Konfigurationsvertrag zuerst fertigstellen
+----------------------------------------------------
+- [x] Client-Loader um Account, stabile Geraetekennung und Rollen-/Hostzuordnung
+      ergaenzen. Zuordnung principal -> profile, Schluesselpfade, Zertifikatspfad
+      und SSH-Verbindungsziele explizit speichern; vorhandene network/paths nutzen.
+- [x] Persistierte Datenformatversion fuer spaetere Provisioning-Upgrades vorsehen.
+      Zertifikatsprotokoll bleibt bei einem principal und unveraendertem Wire-Format.
+- [x] Config-Writer und -Reader gemeinsam testen: TOML korrekt escapen, Port als
+      Integer schreiben. __str__ ist bisher kein verlaesslicher TOML-Serializer.
+- [x] Neuen Client von server/config.py entkoppeln: Endpunkt, TLS-Pruefname, Namespace
+      und Clientpfade kommen ausschliesslich aus Clientkonfiguration.
+Abnahme: Erzeugte Beispielconfig laesst sich direkt mit dem Client-Loader lesen;
+keine /etc/sdv/org/cert-Dateien auf dem Anwenderrechner erforderlich.
+
+Stand: Konfigurationsvertrag, Tests und Entkopplung des neuen Clientmoduls fertig.
+client/config.py: Formatversion 1, [identity] mit account/device/default_principal,
+[paths], [network] mit optionalem tls_server_name (Default Diensthostname),
+[cert].namespace, [principals.<principal>] und [hosts.<symbol>]. Standardrolle muss
+lokal eingerichtet sein; die Serverempfehlung ist kein Pflichtfeld.
+Rollen enthalten profile, drei explizite Key-/Zertifikatspfade, default_validity_sec,
+max_validity_sec und hosts. Leere Hostlisten sind zulaessig: Hostzuordnung ist
+Verbindungsinformation, keine Zertifikatsbindung. Keine separate target_host-
+Variable; target_host wurde inzwischen auch aus dem Request und der Autorisierung
+entfernt. Major bleibt fuer diesen rein lokalen Entwicklungsstand unveraendert.
+Loader prueft Typen, unbekannte Felder, Referenzen, Bereiche und Pfadkollisionen.
+Pfade absolut oder ~/; keine Dateiexistenz oder Serververbindung zum Laden noetig.
+TOML-Serializer und atomarer Writer (0600, explizites overwrite) vorhanden,
+aber noch keine Anbindung an das eigenstaendige Provisioningskript.
+Beispiel: examples/cert-client.toml. Der bisherige Loader liegt unveraendert in
+client/legacy_config.py; cert_client.py nutzt ihn weiter und bleibt als altes
+Testwerkzeug unveraendert mit seinen bisherigen Serverabhaengigkeiten bestehen.
+client/client.py stellt certificate_client(cfg) bereit, ohne Serverimporte oder
+Serverkonfigurationsdateien. request_certificate() gibt eine schemagepruefte
+Serverantwort zurueck; fetch_certificate() prueft das SSH-Zertifikat mit OpenSSH
+gegen Public Key und Principal und installiert es atomar. Das CLI
+sdv_org_cert_get_certificate nutzt dieselbe Config. Signatur verwendet den Client-
+Authentifizierungsschluessel und namespace; TLS verwendet Dienstadresse/Port, CA
+und tls_server_name. Transportgrenzen/Timeouts sind clientseitig; fehlerhafte
+Frames und Ablehnungen fuehren zu Exceptions. Tests decken TLS, OpenSSH-Signatur,
+Zertifikatspruefung und Installation ab.
+
+P4. Ausfuehrbares Provisioning-Template
+--------------------------------------
+P4 wurde fuer fruehe Experimente vor P3 begonnen. Mit dem inzwischen
+fertiggestellten P3-Vertrag kann P4.5 jetzt die Clientconfig schreiben.
+- [x] Eigenstaendiges Python-3-Skript mit Standardbibliothek und ssh-keygen,
+      klaren Voraussetzungen, --help und --dry-run. Clientinstallation als
+      dokumentierter separater Schritt, keine ungefragte pip-/sudo-Installation.
+- [x] Zuerst Identitaet, Rolle, Voraussetzungen und alle Zielpfade pruefen und
+      Aenderungen planen; dann erst schreiben. Rolle muss im Snapshot angeboten sein.
+- [x] ~/.ssh und Clientverzeichnis mit passenden Rechten anlegen; vorhandene
+      Symlinks/falsche Dateitypen erkennen. Anwendung des files-Vertrags aus S4
+      pruefen, ohne das eigenstaendige Skript von sdv.org.cert abhaengig zu machen.
+- [x] _perm-Key und rollenbezogenen Key nach Punkt 4 anlegen. Vorhandene Paare
+      beibehalten und auf Zusammengehoerigkeit pruefen; unvollstaendige Paare
+      melden statt blind neu zu erzeugen. Private Keys nie versenden.
+- [x] CA-Zertifikat und Clientconfig atomar schreiben. Vertrauensankerwechsel
+      anzeigen und ausdruecklich bestaetigen lassen; bei fehlender Interaktion
+      abbrechen. Gleicher Inhalt bleibt unveraendert.
+- [x] Konkreten Pfad zur _perm.pub und Adminkontakt ausgeben. Bis zur Aufnahme
+      in allowed_signers ist die Einrichtung lokal fertig, der Abruf aber noch
+      nicht freigeschaltet. Keine automatische Schluesselregistrierung vorsehen.
+- [x] Am Ende einen Aenderungsbericht mit absoluten Pfaden ausgeben: erzeugte
+      und modifizierte Verzeichnisse/Dateien, einschliesslich Rechteaenderungen.
+      Unveraendert uebernommene Dateien separat kennzeichnen. --dry-run meldet
+      nur geplante Aenderungen. Bei Abbruch bereits erfolgte Aenderungen ebenfalls
+      ausgeben, damit Teilzustaende nachvollziehbar bleiben. Keine Keyinhalte ausgeben.
+Abnahme: Temporaires HOME, erster/zweiter Aufruf, Teilzustand nach Abbruch,
+Passphraseabbruch, geaenderter Hostname, fremde Dateien, Symlinks und CA-Wechsel.
+
+Stand: Eigenstaendiges Template mit --account, --device, --principal und
+--dry-run. Defaults A-D umgesetzt: ~/.sdv_org_cert, Ed25519 mit interaktiver
+ssh-keygen-Passphraseabfrage, empfohlene Rolle. Authentifizierungsschluessel
+id_ed25519_<account>_<device>_perm; Rollenschluessel mit _<principal>.
+Der Rollenname "perm" kollidiert mit dem Authentifizierungssuffix und wird bereits
+beim Laden von profiles.toml in Account- und Profilzuordnungen abgewiesen.
+Das eigenstaendige Provisioningskript prueft ihn zusaetzlich. Account/Geraet bleiben in provisioning-state.json stabil; dies ist
+Einrichtungszustand mit installierten Principals/Defaultprincipal; Config wird bei jedem Aufruf atomar aktualisiert. Weitere Principals koennen ergaenzt werden.
+root-ca.crt und config.toml werden atomar geschrieben; Wechsel des Vertrauensankers nur nach interaktiver Bestaetigung. Die Clientconfig traegt einen Generator-Marker; unmarkierte manuelle Dateien werden nie ueberschrieben. Vorhandene markierte Configs werden bei Principal-Erweiterungen aktualisiert, Defaultprincipal bleibt erhalten. Kommentare aus client/config.py werden im Snapshot mitgegeben und fuer die erzeugte Config gerendert.
+Anleitung wird ausgegeben, nicht als Datei gespeichert. :AUTH_PUBLIC_KEY: ist
+hierfuer der exakte Pfad auch bei abweichendem Account und lokalem Benutzernamen.
+Bestehende verschluesselte Keys koennen zur Paarpruefung auch beim Dry-run ihre
+Passphrase verlangen. Neue Keys werden nur mit interaktivem Terminal erzeugt.
+Keine automatische Reparatur unvollstaendiger Paare und keine Keyrotation.
+Rechte: Verzeichnisse 0700, neu geschriebene Dateien 0600. Fremde Eigentuemer,
+Symlinks, Hardlinks und gruppen-/weltbeschreibbare Pfade werden abgewiesen.
+Unsichere private Keyrechte werden gemeldet statt ungefragt veraendert.
+Vorhandene Verzeichnisrechte ohne fremde Schreibrechte werden auf 0700 gesetzt.
+Bei Abbruch bleiben bereits publizierte Dateien bestehen und werden berichtet;
+ein erneuter Aufruf verwendet intakte Paare und gespeicherte Identitaet weiter.
+P3-Vertrag, P4-Configwriter und P5-SSH-Konfiguration sind umgesetzt. Der
+Zertifikatsabruf bleibt P6.
+
+P5. SSH-Konfiguration mit Rollenwahl
+------------------------------------
+- [x] Eigene verwaltete Dateien unter ~/.ssh/config.d, eindeutige Namen und
+      Kennzeichnung. Nur diese Dateien gezielt aktualisieren, andere erhalten.
+- [x] Global wirksames Include sicherstellen; eine gleichlautende Zeile innerhalb
+      eines Host-/Match-Blocks ist nicht automatisch gleichwertig. Vorhandene
+      Konfiguration erhalten und Aenderung nachvollziehbar sichern.
+- [x] HostName/Port aus hosts.toml, User als Defaultaccount, IdentityFile und
+      CertificateFile aus der jeweiligen Rolle erzeugen. ldpk@neoguul bleibt
+      ein expliziter Benutzerwechsel mit demselben Rollenzertifikat.
+- [x] Keine pauschale Abschaltung der SSH-Hostkeypruefung. Der TLS-Vertrauensanker
+      des Zertifikatsdienstes ist kein SSH-Hostkey-Vertrauensanker.
+- [x] Konflikte mit vorhandenen Hosteintraegen melden; ein vorangestelltes Include
+      kann deren Wirkung aendern und darf nicht als harmlose Textoperation gelten.
+Abnahme: Mit ssh -G ohne Netzwerk geprueft, welche Benutzer-, Identitaets- und
+Zertifikatspfade gelten; mehrere Rollen, Aliasformen, Include-Konflikte und
+idempotente Wiederholung sind getestet.
+
+P6. Zertifikatsabruf und Gesamtabnahme
+-------------------------------------
+- [x] Neuen Abrufclient auf die neue Config umstellen; feste USER/PRINCIPAL/
+      Profilwerte entfernen (TARGET_HOST bereits entfernt). Ohne Parameter empfohlene Rolle nutzen.
+- [x] Kein Zielhost mehr im Zertifikatsrequest; keine --target-host-Auswahl fuer
+      den Abruf erforderlich. Hostzuordnungen dienen nur der SSH-Konfiguration.
+- [x] Antwort pruefen und Zertifikat erst danach atomar am vereinbarten Pfad
+      ablegen; Public Key und erwartete Rolle muessen zum Auftrag passen.
+      Fehlgeschlagener Abruf darf vorhandene Zertifikate nicht zerstoeren.
+- [x] Gesamtablauf testen: Admin generiert -> Anwender provisioniert -> Admin
+      registriert _perm.pub -> Client holt Zertifikat -> SSH-Konfiguration waehlt
+      passenden Key und Zertifikat. Getrennte Integrationstests verwenden temporaere
+      TLS-/SSH-CAs und Keys; Serverautorisierung, Provisioning, TLS-Transport und
+      SSH-Zertifikatsinstallation sind jeweils abgedeckt.
+- [x] Gegenprobe mit seit Provisioning geaenderter Serverpolicy: Server lehnt
+      nicht mehr erlaubte Requests ab; Client meldet das nachvollziehbar.
+- [x] Wiederholung, Aktualisierung und Reparatur dokumentieren. Datenbank fuer
+      Geraeteinventar, Zertifikatssperren, SPA-Steuerung und automatische Erneuerung
+      bleiben eigene Arbeitspakete; keine stillen Zusagen im Provisioning.
+
+Vereinbarte Reihenfolge: P1 -> P2 -> P4 (Grundlage) -> P3 -> P4 abschliessen
+-> P5 -> P6. So konnte die lokale Einrichtung vor dem Clientumbau ausprobiert werden.

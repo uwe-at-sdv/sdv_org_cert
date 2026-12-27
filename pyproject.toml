@@ -16,8 +16,9 @@ dev = ["pytest", "mypy", "types-jsonschema"]
 
 [project.scripts]
 sdv_org_cert_server = "sdv.org.cert.server.main:main"
-sdv_org_cert_tool = "sdv.org.cert.client.cert_client:main"
+sdv_org_cert_get_certificate = "sdv.org.cert.client.get_certificate:main"
 sdv_org_cert_install_service = "sdv.org.cert.server.install_service:main"
+sdv_org_cert_gen_provisioning_script = "sdv.org.cert.tools.gen_provisioning_script:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -29,6 +30,7 @@ version = { file = ["VERSION"] }
 
 [tool.setuptools.package-data]
 "sdv.org.cert.server" = ["systemd/*.service.in"]
+"sdv.org.cert.tools" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests_cert"]

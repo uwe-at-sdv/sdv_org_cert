@@ -1,0 +1,35 @@
+# Version of the local config format, independent of the wire protocol.
+format_version = 1
+
+[identity]
+account = "alice"
+device = "notebook"
+# Must be one of the locally configured principals; need not be the server's recommendation.
+default_principal = "office"
+
+[paths]
+path_to_root_certificate = "~/.sdv_org_cert/root-ca.crt"
+path_to_sign_key = "~/.ssh/id_ed25519_alice_notebook_perm"
+
+[network]
+cert_service_hostname = "cert.example.org"
+cert_service_port = 31820
+# Optional; defaults to cert_service_hostname. Used for TLS verification/SNI.
+tls_server_name = "cert.example.org"
+
+[cert]
+namespace = "sdv_ssh"
+
+[principals.office]
+profile = "office"
+path_to_private_key = "~/.ssh/id_ed25519_alice_notebook_office"
+path_to_public_key = "~/.ssh/id_ed25519_alice_notebook_office.pub"
+path_to_certificate = "~/.ssh/id_ed25519_alice_notebook_office-cert.pub"
+default_validity_sec = 43200
+max_validity_sec = 43200
+# Connection hints for SSH setup, NOT a restriction embedded in the certificate.
+hosts = ["neoguul"]
+
+[hosts.neoguul]
+hostname = "ssh.example.org"
+port = 22

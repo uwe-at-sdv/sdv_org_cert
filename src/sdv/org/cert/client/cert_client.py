@@ -19,14 +19,13 @@ from sdv.org.cert.server.config import (
 	load_config,
 	get_config,
 	)
-from sdv.org.cert.client.config import (
+from sdv.org.cert.client.legacy_config import (
 	load_client_config,
 	get_client_config,
 	)
 
 
 USER = "uwe"
-TARGET_HOST = "localhost"
 PUBLIC_KEY_NAME = "id_ed25519"
 PRINCIPAL = "admin"
 VALID_SEC = 600
@@ -60,7 +59,6 @@ async def main_async() -> None:
 # Build request
 	req = request_gen_certificate(
 		USER,
-		TARGET_HOST,
 		"full",
 		public_key_str,
 		PRINCIPAL,

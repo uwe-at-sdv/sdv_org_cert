@@ -1,7 +1,11 @@
 # Adapt identities to the office setup.
 # Only extensions explicitly set to true are enabled.
+# Each principal belongs to exactly one profile; every profile needs at least one.
+# Account principal lists may only refer to principals defined in those profiles.
 [accounts.alice]
 allowed_principals = ["alice"]
+# Optional for one principal; required for multiple principals.
+recommended_principal = "alice"
 
 [profiles.full]
 allowed_accounts = ["alice"]

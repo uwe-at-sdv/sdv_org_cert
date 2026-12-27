@@ -20,7 +20,7 @@ from sdv.org.cert.common.protocol import binary_header, request_gen_certificate,
 from sdv.org.cert.server import profiles, sign
 from sdv.org.cert.server import main as server
 from sdv.org.cert.server.nonce import nonce_cache
-from sdv.org.cert.client.config import config as client_config
+from sdv.org.cert.client.legacy_config import config as client_config
 
 
 def write_profile(tmp_path, fields, extensions=""):
@@ -103,7 +103,7 @@ def test_issued_certificate_enforces_profile(tmp_path, monkeypatch, ssh_keys, co
 	monkeypatch.setattr(sign, "get_config", lambda: SimpleNamespace(
 		path_to_ssh_keygen=ssh_keygen, path_to_ssh_ca=str(ca), max_clock_skew_sec=30,
 	))
-	req = request_gen_certificate(account="alice", target_host="office",
+	req = request_gen_certificate(account="alice",
 		profile="test", public_key=public_key, principal="alice", validity_sec=60)
 	certificate = tmp_path / "issued-cert.pub"
 	certificate.write_text(sign.sign(req), encoding="utf-8")
@@ -118,7 +118,8 @@ def test_issued_certificate_enforces_profile(tmp_path, monkeypatch, ssh_keys, co
 def test_client_config_needs_no_signer(tmp_path):
 	path = tmp_path / "client.toml"
 	path.write_text('[paths]\npath_to_root_certificate="/tmp/root.crt"\n'
-		'path_to_sign_key="/tmp/user"\ndir_public_keys="/tmp/keys"\n')
+		'path_to_sign_key="/tmp/user"\ndir_public_keys="/tmp/keys"\n'
+		'[network]\ncert_service_hostname="localhost"\ncert_service_port=31820\n')
 	config = client_config.from_toml(str(path))
 	assert config.path_to_sign_key == "/tmp/user"
 	assert not hasattr(config, "signer")
@@ -149,7 +150,7 @@ def test_request_signature_must_authenticate_account(tmp_path, monkeypatch, ssh_
 		signed_accounts.append(req.account)
 		return "test certificate"
 	monkeypatch.setattr(server, "sign", issue)
-	req = request_gen_certificate(account=account, target_host="office", profile="test",
+	req = request_gen_certificate(account=account, profile="test",
 		public_key=public_key, principal="alice", validity_sec=60)
 	assert "signer" not in req.to_json_object()
 	assert request_gen_certificate.from_bytes(req.to_bytes()) == req

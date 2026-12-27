@@ -1,0 +1,409 @@
+"""Exercise the generated, standalone script against an isolated HOME."""
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import types
+
+import pytest
+
+from sdv.org.cert.tools.gen_provisioning_script import read_resource
+
+
+@pytest.fixture(scope='module')
+def ca(tmp_path_factory):
+    if not shutil.which('openssl') or not shutil.which('ssh-keygen'):
+        pytest.skip('OpenSSL and OpenSSH are required')
+    path = tmp_path_factory.mktemp('provisioning-ca')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                    '-keyout', str(path / 'ca.key'), '-out', str(path / 'ca.crt'),
+                    '-days', '1', '-subj', '/CN=Provisioning test'],
+                   check=True, capture_output=True)
+    return (path / 'ca.crt').read_text()
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def script(tmp_path, monkeypatch, ca):
+    home = tmp_path / 'home'
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.delenv('SUDO_USER', raising=False)
+    data = {
+        'format_version': 1, 'trusted_ca_certificate': ca,
+        'cert_service_hostname': 'cert.example.org', 'cert_service_port': 31820,
+        'namespace': 'sdv-test',
+        'client_config_comments': {'device': 'Device comment.', 'tls_server_name': 'TLS comment.',
+                                  'path_to_private_key': 'Private key comment.\nKeep it private.'},
+        'accounts': {'alice': {'recommended_principal': 'admin', 'roles': {
+            principal: {'profile': 'full' if principal == 'admin' else 'office',
+                        'hosts': {'neoguul': {'hostname': 'ssh.example.org', 'port': 22}},
+                        'default_validity_sec': 600, 'max_validity_sec': 3600}
+            for principal in ('admin', 'office')}}},
+        'admin_name': 'Admin', 'admin_email': 'admin@example.org',
+        'client_instructions': 'Send :AUTH_PUBLIC_KEY: from :HOME: (:USER:/:HOST:)',
+    }
+    module = types.ModuleType('standalone_provisioning')
+    rendered = read_resource('provisioning_script.py.in').replace('__PROVISIONING_JSON__', repr(json.dumps(data)))
+    exec(compile(rendered, '<generated>', 'exec'), module.__dict__)
+    monkeypatch.setattr(module.sys, 'stdin', Terminal())
+    # Only TEST keys are generated with empty passphrases to avoid a terminal.
+    # Production code must pass no -N option and leave the choice to the user.
+    real_run = subprocess.run
+    def run(command, **kwargs):
+        if '-t' in command:
+            assert '-N' not in command
+            return real_run([*command, '-N', ''], **kwargs)
+        return real_run(command, **kwargs)
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    return module, home
+
+
+def args(*extra):
+    return ['--account', 'alice', '--device', 'notebook', *extra]
+
+
+def auth(home):
+    return home / '.ssh/id_ed25519_alice_notebook_perm'
+
+
+def test_first_run_and_idempotent_repeat(script, capsys):
+    module, home = script
+    assert module.main(args()) == 0
+    files = sorted(path for path in home.rglob('*') if path.is_file())
+    assert len(files) == 9  # state, CA, configs and two key pairs.
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in files)
+    assert (home / '.ssh').stat().st_mode & 0o777 == 0o700
+    assert (home / '.ssh/config.d').stat().st_mode & 0o777 == 0o700
+    assert (home / '.sdv_org_cert').stat().st_mode & 0o777 == 0o700
+    result = capsys.readouterr()
+    assert f'{auth(home)}.pub' in result.out
+    assert 'Created directory:' in result.out
+    from sdv.org.cert.client.config import config as client_config
+    installed_config = client_config.from_toml(str(home / '.sdv_org_cert/config.toml'))
+    assert installed_config.account == 'alice'
+    assert installed_config.device == 'notebook'
+    assert installed_config.default_principal == 'admin'
+    assert set(installed_config.principals) == {'admin'}
+    assert installed_config.namespace == 'sdv-test'
+    assert installed_config.hosts['neoguul'].hostname == 'ssh.example.org'
+    rendered_config = (home / '.sdv_org_cert/config.toml').read_text()
+    assert '# Device comment.\ndevice = "notebook"' in rendered_config
+    assert '# TLS comment.\ntls_server_name = "cert.example.org"' in rendered_config
+    assert '# Private key comment.\n# Keep it private.\npath_to_private_key = ' in rendered_config
+    ssh_config = (home / '.ssh/config').read_text()
+    generated_ssh = (home / '.ssh/config.d/sdv-org-cert.conf').read_text()
+    assert ssh_config.startswith('Include ~/.ssh/config.d/sdv-org-cert.conf\n')
+    assert generated_ssh.startswith('# managed by sdv-org-cert-provisioning v1\n')
+    assert 'Host neoguul\n' in generated_ssh
+    assert 'IdentityFile "' + str(home / '.ssh/id_ed25519_alice_notebook_admin') + '"' in generated_ssh
+    assert 'CertificateFile "' + str(home / '.ssh/id_ed25519_alice_notebook_admin-cert.pub') + '"' in generated_ssh
+    if shutil.which('ssh'):
+        effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'), 'neoguul'],
+                                   check=True, capture_output=True, text=True).stdout
+        assert 'hostname ssh.example.org\n' in effective
+        assert 'port 22\n' in effective
+        assert 'user alice\n' in effective
+        assert 'identityfile ' + str(home / '.ssh/id_ed25519_alice_notebook_admin') + '\n' in effective
+        assert 'certificatefile ' + str(home / '.ssh/id_ed25519_alice_notebook_admin-cert.pub') + '\n' in effective
+    assert module.main(args()) == 0
+    assert {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files} == before
+    result = capsys.readouterr()
+    assert 'Changes completed:' in result.out
+    assert '* None' in result.out
+    assert 'Unchanged:' in result.out
+
+
+def test_dry_run_writes_nothing(script, capsys):
+    module, home = script
+    assert module.main(args('--dry-run')) == 0
+    assert list(home.iterdir()) == []
+    assert 'Planned changes (dry run)' in capsys.readouterr().out
+
+
+def test_saved_identity_and_additional_role(script, monkeypatch):
+    module, home = script
+    assert module.main(args()) == 0
+    before = auth(home).read_bytes()
+    monkeypatch.setattr(module.socket, 'gethostname', lambda: 'new-host')
+    monkeypatch.setattr(module.getpass, 'getuser', lambda: 'different-local-user')
+    assert module.main(['--principal', 'office']) == 0
+    assert auth(home).read_bytes() == before
+    assert (home / '.ssh/id_ed25519_alice_notebook_office').exists()
+    from sdv.org.cert.client.config import config as client_config
+    installed_config = client_config.from_toml(str(home / '.sdv_org_cert/config.toml'))
+    assert set(installed_config.principals) == {'admin', 'office'}
+    assert installed_config.default_principal == 'admin'
+    generated_ssh = (home / '.ssh/config.d/sdv-org-cert.conf').read_text()
+    assert 'Host neoguul\n' in generated_ssh
+    assert 'Host neoguul-office\n' in generated_ssh
+    if shutil.which('ssh'):
+        effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'), 'neoguul-office'],
+                                   check=True, capture_output=True, text=True).stdout
+        assert 'hostname ssh.example.org\n' in effective
+        assert 'identityfile ' + str(home / '.ssh/id_ed25519_alice_notebook_office') + '\n' in effective
+    assert module.main(['--device', 'changed']) == 1
+    assert not list((home / '.ssh').glob('*changed*'))
+
+
+@pytest.mark.parametrize('arguments', [args('--principal', 'unknown'), ['--account', 'unknown'],
+                                      args('--device', '../evil')])
+def test_invalid_selection_writes_nothing(script, arguments):
+    module, home = script
+    assert module.main(arguments) == 1
+    assert list(home.iterdir()) == []
+
+
+def test_unattended_key_generation_refused(script, monkeypatch):
+    module, home = script
+    monkeypatch.setattr(module.sys, 'stdin', io.StringIO())
+    assert module.main(args()) == 1
+    assert list(home.iterdir()) == []
+
+
+def test_cancelled_key_generation_reports_partial_state_and_can_resume(script, monkeypatch, capsys):
+    module, home = script
+    run = module.subprocess.run
+    monkeypatch.setattr(module.subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0], 1))
+    assert module.main(args()) == 1
+    assert (home / '.sdv_org_cert/provisioning-state.json').exists()
+    # P5 precreates the SSH config directory as part of the planned layout,
+    # but a failed key generation must not publish any keys or SSH config.
+    assert list((home / '.ssh/config.d').iterdir()) == []
+    assert not (home / '.ssh/id_ed25519_alice_notebook_perm').exists()
+    assert not (home / '.sdv_org_cert/root-ca.crt').exists()
+    output = capsys.readouterr()
+    assert 'Created:' in output.out
+    assert 'cancelled or failed' in output.err
+    assert 'Send ' not in output.out
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    assert module.main(args()) == 0
+
+
+@pytest.mark.parametrize('problem', ['incomplete', 'mismatch', 'symlink', 'hardlink', 'permissions'])
+def test_bad_existing_pair_preserved(script, problem):
+    module, home = script
+    assert module.main(args()) == 0
+    private = auth(home)
+    public = Path(str(private) + '.pub')
+    if problem == 'incomplete':
+        public.unlink()
+    elif problem == 'mismatch':
+        public.write_bytes((home / '.ssh/id_ed25519_alice_notebook_admin.pub').read_bytes())
+    elif problem == 'symlink':
+        public.unlink()
+        public.symlink_to(home / '.ssh/id_ed25519_alice_notebook_admin.pub')
+    elif problem == 'hardlink':
+        os.link(private, home / 'hardlink')
+    else:
+        private.chmod(0o644)
+    before = private.read_bytes()
+    assert module.main(args()) == 1
+    assert private.read_bytes() == before
+
+
+@pytest.mark.parametrize('name', ['.ssh', '.sdv_org_cert'])
+def test_symlink_directory_rejected(script, tmp_path, name):
+    module, home = script
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (home / name).symlink_to(outside, target_is_directory=True)
+    assert module.main(args()) == 1
+    assert list(outside.iterdir()) == []
+
+
+def test_directory_permission_change_reported(script, capsys):
+    module, home = script
+    (home / '.ssh').mkdir(mode=0o755)
+    assert module.main(args()) == 0
+    assert 'Modified permissions to 0700' in capsys.readouterr().out
+
+
+def test_ca_change_requires_confirmation(script, monkeypatch):
+    module, home = script
+    assert module.main(args()) == 0
+    target = home / '.sdv_org_cert/root-ca.crt'
+    previous = target.read_bytes()
+    module.provisioning_data['trusted_ca_certificate'] += '\n'
+    monkeypatch.setattr(module.sys, 'stdin', io.StringIO())
+    assert module.main(args()) == 1
+    assert target.read_bytes() == previous
+    assert module.main(args('--dry-run')) == 0
+    assert target.read_bytes() == previous
+    monkeypatch.setattr(module.sys, 'stdin', Terminal('no\n'))
+    assert module.main(args()) == 1
+    assert target.read_bytes() == previous
+    monkeypatch.setattr(module.sys, 'stdin', Terminal('yes\n'))
+    assert module.main(args()) == 0
+    assert target.read_bytes() == previous + b'\n'
+
+
+def test_invalid_ca_has_no_side_effects(script):
+    module, home = script
+    module.provisioning_data['trusted_ca_certificate'] = 'not a certificate'
+    assert module.main(args()) == 1
+    assert list(home.iterdir()) == []
+
+
+def test_file_changed_after_preflight_is_not_replaced(script):
+    module, home = script
+    install = module.Installation(home, False)
+    parsed = types.SimpleNamespace(account='alice', device='notebook', principal=None)
+    module.prepare(parsed, install)
+    (home / '.ssh').mkdir(mode=0o700)
+    with pytest.raises(module.SetupError, match='changed after preflight'):
+        install.apply()
+    assert not (home / '.sdv_org_cert').exists()
+
+
+def test_missing_keygen_is_preflight_error(script, monkeypatch):
+    module, home = script
+    monkeypatch.setattr(module.shutil, 'which', lambda name: None)
+    assert module.main(args()) == 1
+    assert list(home.iterdir()) == []
+
+
+def test_sudo_is_rejected(script, monkeypatch):
+    module, home = script
+    monkeypatch.setenv('SUDO_USER', 'alice')
+    assert module.main(args()) == 1
+    assert list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize('content', ['not JSON', '{}',
+                                    '{"format_version":true,"account":"alice","device":"notebook"}'])
+def test_foreign_or_invalid_state_is_preserved(script, content):
+    module, home = script
+    (home / '.sdv_org_cert').mkdir(mode=0o700)
+    state = home / '.sdv_org_cert/provisioning-state.json'
+    state.write_text(content)
+    state.chmod(0o600)
+    assert module.main(args()) == 1
+    assert state.read_text() == content
+    assert not (home / '.ssh').exists()
+
+
+def test_foreign_file_in_place_of_directory(script):
+    module, home = script
+    (home / '.ssh').write_text('keep this file')
+    (home / '.ssh').chmod(0o600)
+    assert module.main(args()) == 1
+    assert (home / '.ssh').read_text() == 'keep this file'
+    assert not (home / '.sdv_org_cert').exists()
+
+
+def test_ca_symlink_preserved(script, tmp_path):
+    module, home = script
+    (home / '.sdv_org_cert').mkdir(mode=0o700)
+    outside = tmp_path / 'outside-ca'
+    outside.write_text('keep')
+    (home / '.sdv_org_cert/root-ca.crt').symlink_to(outside)
+    assert module.main(args()) == 1
+    assert outside.read_text() == 'keep'
+    assert not (home / '.ssh').exists()
+
+
+def test_interruption_reports_completed_changes(script, monkeypatch, capsys):
+    module, home = script
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(module.subprocess, 'run', interrupt)
+    assert module.main(args()) == 1
+    result = capsys.readouterr()
+    assert 'interrupted' in result.err
+    assert str(home / '.sdv_org_cert/provisioning-state.json') in result.out
+    assert list((home / '.ssh/config.d').iterdir()) == []
+    assert not (home / '.ssh/id_ed25519_alice_notebook_perm').exists()
+
+
+def test_generated_cli_without_site_packages(script, tmp_path):
+    import sys
+    module, home = script
+    rendered = read_resource('provisioning_script.py.in').replace(
+        '__PROVISIONING_JSON__', repr(json.dumps(module.provisioning_data)))
+    path = tmp_path / 'setup.py'
+    path.write_text(rendered)
+    result = subprocess.run([sys.executable, '-I', '-S', str(path), *args('--dry-run')],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert 'Planned changes (dry run)' in result.stdout
+    assert str(auth(home)) in result.stdout
+    assert list(home.iterdir()) == []
+
+
+def test_old_provisioning_state_migrates_and_keeps_existing_principal(script):
+    module, home = script
+    assert module.main(args()) == 0
+    state = home / '.sdv_org_cert/provisioning-state.json'
+    state.write_text(json.dumps({'format_version': 1, 'account': 'alice', 'device': 'notebook'}))
+    state.chmod(0o600)
+    assert module.main(['--principal', 'office']) == 0
+    from sdv.org.cert.client.config import config as client_config
+    cfg = client_config.from_toml(str(home / '.sdv_org_cert/config.toml'))
+    assert cfg.default_principal == 'admin'
+    assert set(cfg.principals) == {'admin', 'office'}
+    migrated = json.loads(state.read_text())
+    assert migrated == {'format_version': 2, 'account': 'alice', 'device': 'notebook',
+                        'principals': ['admin', 'office'], 'default_principal': 'admin'}
+
+
+def test_manual_config_is_never_overwritten(script):
+    module, home = script
+    client_dir = home / '.sdv_org_cert'
+    client_dir.mkdir(mode=0o700)
+    config_path = client_dir / 'config.toml'
+    config_path.write_text('format_version = 1\n# manually maintained\n')
+    config_path.chmod(0o600)
+    original = config_path.read_bytes()
+    assert module.main(args('--dry-run')) == 1
+    assert config_path.read_bytes() == original
+    assert not (home / '.ssh').exists()
+
+
+@pytest.mark.parametrize('config_text', [
+    'Host neoguul\n    User mallory\n',
+    'Host *\n    IdentityFile ~/.ssh/other-key\n',
+])
+def test_ssh_alias_conflict_is_reported_before_writes(script, config_text, capsys):
+    module, home = script
+    ssh = home / '.ssh'
+    ssh.mkdir(mode=0o700)
+    config = ssh / 'config'
+    config.write_text(config_text)
+    config.chmod(0o600)
+    assert module.main(args('--dry-run')) == 1
+    assert config.read_text() == config_text
+    assert not (ssh / 'config.d').exists()
+    assert not (home / '.sdv_org_cert').exists()
+    assert 'SSH config conflict' in capsys.readouterr().err
+
+
+def test_include_inside_host_block_is_rejected(script, capsys):
+    module, home = script
+    ssh = home / '.ssh'
+    ssh.mkdir(mode=0o700)
+    config = ssh / 'config'
+    config.write_text('Host other\nInclude ~/.ssh/config.d/sdv-org-cert.conf\n')
+    config.chmod(0o600)
+    assert module.main(args('--dry-run')) == 1
+    assert 'inside a Host/Match block' in capsys.readouterr().err
+    assert not (ssh / 'config.d').exists()
+
+
+def test_existing_global_explicit_include_is_reused(script):
+    module, home = script
+    ssh = home / '.ssh'
+    ssh.mkdir(mode=0o700)
+    config = ssh / 'config'
+    original = 'Include ~/.ssh/config.d/sdv-org-cert.conf\n\nHost other\n    ServerAliveInterval 20\n'
+    config.write_text(original)
+    config.chmod(0o600)
+    assert module.main(args('--dry-run')) == 0
+    assert config.read_text() == original

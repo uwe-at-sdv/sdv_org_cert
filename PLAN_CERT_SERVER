@@ -23,7 +23,7 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
   die Profilautorisierung prueft danach Account, Principal und Zielhost.
   Regressionstest mit echter Requestsignatur: der zugeordnete Account wird
   akzeptiert, ein anderer Account erreicht die Zertifikatsausstellung nicht.
-* Aktuell: `pytest tests_cert`: 207 bestanden (Service-Listener ausserhalb der
+* Aktuell: `pytest tests_cert`: 217 bestanden (Service-Listener ausserhalb der
   Sandbox getestet). Die TLS-Service-Fixture entspricht jetzt den Pflichtfeldern.
 * `mypy`: keine Fehler in 11 Quelldateien. Das ist kein Ersatz fuer Laufzeit-
   und Verhaltenstests; insbesondere macht `cast()` keine Datenvalidierung.
@@ -154,11 +154,11 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
   wie admin, office oder danger. Ein admin-Zertifikat soll auf allen Zielhosts
   gelten koennen, die diese CA und diesen Principal fuer das jeweilige lokale
   Login-Konto akzeptieren. Keine automatische Erweiterung um einen Hostnamen.
-- [x] `target_host` bezeichnet das gewuenschte Ziel des Ausstellungsauftrags.
-  Die Pruefung gegen allowed_hosts bleibt bestehen; der Wert dient ausserdem
-  der Zertifikats-Key-ID und spaeter der clientseitigen Dateibenennung.
-  Er ist KEINE technische Zielhostbindung: dasselbe Zertifikat kann auch auf
-  anderen Hosts verwendet werden, die seine CA und Rolle akzeptieren.
+- [x] Aktualisiert am 2026-12-27: target_host aus Request, Schema und
+  Autorisierung entfernt. allowed_hosts bleibt ausschliesslich als Zuordnung
+  fuer das Provisioning erhalten. Zertifikats-Key-ID verwendet account/principal.
+  Protokollmajor bleibt auf ausdruecklichen Wunsch fuer den rein lokalen
+  Entwicklungsstand bei 1; alte Requests mit target_host werden abgewiesen.
 - [x] Die Zielhosts setzen Rollenrechte ueber TrustedUserCAKeys und
   AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u durch. %u bezeichnet das
   lokale SSH-Login-Konto, nicht automatisch den account des Ausstellungsauftrags.
@@ -175,14 +175,23 @@ Vertrag, nicht automatisch eine nachgewiesene Fehlfunktion.
   keine Wildcards. Falsche Typen und unbekannte Accountfelder werden abgewiesen.
 - [x] Effektive Rollenrechte sind die Schnittmenge aus Accountzuordnung und
   ausgewaehltem Profil. profile_config.authorize() prueft beides vor Schluessel-
-  pruefung/Signierung; Profilwildcards erweitern die Accountrechte nicht.
+  pruefung/Signierung; Wildcards fuer Profilaccounts/-hosts erweitern die Accountrechte nicht.
   Account, Host und Laufzeit muessen weiterhin vom Profil erlaubt sein.
   Accounts koennen mehrere Profile verwenden. Request behaelt einen principal.
   Das angeforderte Ziel begrenzt die spaetere Rollenverwendung weiterhin nicht.
 - [x] Tests fuer positive/negative Schnittmengen, fehlende/leere Accounts,
   Profilwildcards, Konfigurationsfehler und Ablehnung vor Backend-Aufrufen.
   README, Beispiel und Service-Fixture um Accountzuordnung ergaenzt.
-- [ ] Rollenmodell und Metadatencharakter von target_host auch in der
+- [x] Eindeutige Principal-Zuordnung (2026-12-25): Jeder Principal gehoert zu
+  genau einem Profil; jedes Profil muss mindestens einen Principal enthalten.
+  Wildcards in allowed_principals sind unzulaessig. Accountreferenzen muessen
+  auf in Profilen definierte Principals zeigen; leere Accountrechte bleiben erlaubt.
+  Mehrere Rollen je Profil und Rollen aus mehreren Profilen je Account bleiben
+  moeglich. Konflikte werden beim Laden mit Principal und beiden Profilnamen
+  gemeldet. Keine Aenderung des Requestformats oder automatische Profilwahl.
+  Die Regel verhindert rollenlose Profile, verlangt aber keine aktive Nutzung
+  jedes Profils durch einen Account. Tests und README/Beispiel aktualisiert.
+- [ ] Rollenmodell ohne target_host auch in der
   Betriebsdokumentation und den Konfigurationsbeispielen erlaeutern.
 - [ ] Abnahme mit fachlichen Positiv-/Negativfaellen fuer die gewuenschten Rechte;
   keine Sicherheitszusage allein aus einem sprechenden Zertifikatsnamen ableiten.

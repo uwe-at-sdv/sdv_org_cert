@@ -29,7 +29,7 @@ ED = key('ssh-ed25519', bytes(range(32)))
 
 
 def request(public_key=ED):
-    return p.request_gen_certificate('uwe', 'host', 'full', public_key, 'admin', 60)
+    return p.request_gen_certificate('uwe', 'full', public_key, 'admin', 60)
 
 
 @pytest.mark.parametrize('value', [True, False, 1.0, '1', None])

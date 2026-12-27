@@ -22,6 +22,145 @@ Keep the installation and server configuration root-controlled; private keys
 should be readable only by the service account (the initial unit uses root).
 The installer does not create, copy or replace these configuration/key files.
 
+Service and provisioning settings share this TOML file but have independent
+loaders. The service and `--check-config` do not require or check
+`path_to_trusted_ca_certificate`, `path_to_hosts`, `path_to_client_instructions`,
+`cert_service_hostname` or the `[provisioning]` section. Missing provisioning
+files therefore do not prevent service startup.
+The provisioning generator uses `provisioning_config` and checks its own input
+files, sharing `path_to_profiles` and `network.port` with the service. It does
+not require the SSH CA private key, TLS private key or nonce database.
+
+Generate a standalone provisioning script with:
+
+```sh
+sdv_org_cert_gen_provisioning_script --config /etc/sdv/org/cert/config.toml --output setup-cert.py
+```
+
+The optional absolute `provisioning.path_to_provisioning_script` sets the default
+output file. `--output` overrides it (relative CLI paths are allowed); `--output -`
+selects stdout. Without either path, output goes to stdout. Files are published
+atomically with permissions 0600; use `--force` to replace an existing file.
+The generator reports the destination on stderr and returns a nonzero exit code
+on failure. The parent directory must already exist. Run the result with Python.
+
+The generator shares `[cert].namespace` with the server. It loads its template
+and default instructions from package resources; optional
+`paths.path_to_client_instructions` selects a custom UTF-8 instruction file.
+`:ADMIN_NAME:` and `:ADMIN_EMAIL:` are expanded during generation, while local
+placeholders such as `:USERDIR:` remain for the later client installation step.
+Run the generated script as the target user, without sudo:
+
+```sh
+python3 setup-cert.py --account alice --device notebook --dry-run
+python3 setup-cert.py --account alice --device notebook
+```
+
+It prepares `~/.ssh`, `~/.sdv_org_cert`, an Ed25519 authentication key ending in
+`_perm`, a key for the recommended role, and `~/.sdv_org_cert/root-ca.crt`.
+Use `--principal` to select another offered role; repeat to add roles.
+Account/device defaults come from the local user/hostname on first execution
+and are then preserved in `provisioning-state.json`. An explicit conflicting
+identity is rejected. New keys use ssh-keygen's interactive passphrase prompt;
+existing pairs are checked and preserved. Pair checks on encrypted keys may
+also request their passphrase during `--dry-run`. The suffix `perm` is reserved
+for authentication and cannot be selected as a role with this naming scheme.
+
+The final report lists absolute paths created, modified (including permissions),
+or left unchanged. On failure it reports completed changes; it does not roll them
+back. Dry runs only report planned changes. An interrupted run can be retried;
+incomplete key pairs require manual inspection. Directories use 0700 and newly
+written files 0600. Symlinks, hardlinks, foreign owners and paths writable by
+other users are rejected. A changed TLS trust anchor requires interactive approval.
+
+Send only the indicated `_perm.pub` file to the administrator for registration
+in `allowed_signers`. The default instructions use `:AUTH_PUBLIC_KEY:` for this
+exact path. The script writes the versioned client configuration at
+`~/.sdv_org_cert/config.toml` and updates it when you add a principal. It also
+writes managed host aliases under `~/.ssh/config.d/sdv-org-cert.conf` and adds
+a global Include to `~/.ssh/config` when needed. The recommended principal uses
+the host symbol as its alias (for example `neoguul`); additional principals use
+`host-principal` aliases (for example `neoguul-office`). Existing SSH entries
+that set a conflicting `HostName`, `Port`, `User`, `IdentityFile` or
+`CertificateFile` stop provisioning. Review aliases with `ssh -G neoguul`.
+Provisioning does not install the Python package or fetch certificates
+automatically. Install the package in the user's environment and run
+`sdv_org_cert_get_certificate` when a certificate is needed. An existing
+unmarked client config is preserved and causes provisioning to stop so a
+hand-maintained file is never silently replaced.
+
+The new client configuration contract is implemented in `client/config.py`;
+[examples/cert-client.toml](examples/cert-client.toml) shows format version 1.
+It stores account/device and a locally installed `default_principal`, the service
+endpoint, TLS verification name (defaulting to the service hostname), SSHSIG
+namespace, authentication key and CA paths. Each principal entry names its profile, private
+key, public key, certificate output, default/maximum validity and SSH host aliases.
+The config format version is independent of the certificate protocol version.
+
+Host mappings are connection information, not certificate restrictions; role host
+lists may be empty. Neither client configuration nor certificate requests contain
+`target_host`. Profile `allowed_hosts` now serves provisioning only; issuance is
+authorized by account/principal/profile permissions. Certificate key IDs use
+account and principal. During local development the existing protocol major 1
+was updated in place; payloads with the old `target_host` field are rejected.
+The default principal must be present in `principals`; it need not equal the server's
+recommendation when only a different role was installed.
+
+`config.from_toml()` and `config.from_dict()` validate without requiring files to
+exist or contacting a server. Paths must be absolute or start with `~/`; the loader
+expands and lexically normalizes them. Different CA/key/certificate fields must
+not resolve to the same lexical path. This does not replace filesystem ownership,
+symlink or key-pair checks when the files are installed or used. Unknown fields,
+unsupported versions, invalid references, reserved principal `perm`, and invalid
+types/ranges are rejected. Loaded data is a local snapshot, not an authorization.
+
+`to_toml()` (also `str(config)`) validates and serializes the contract;
+`write(path, overwrite=False)` atomically creates a 0600 file in an existing parent
+directory. Overwriting requires `overwrite=True`. The experimental `cert_client.py`
+continues using its old unversioned format through `client/legacy_config.py`.
+
+The new API in `client/client.py` uses only the explicit client configuration:
+
+```python
+import asyncio
+from sdv.org.cert.client.config import config
+from sdv.org.cert.client.client import certificate_client
+
+cfg = config.from_toml("~/.sdv_org_cert/config.toml")
+response = asyncio.run(certificate_client(cfg).request_certificate())
+# Optional: request_certificate("admin", validity_sec=600)
+# Or install after validation:
+# path = asyncio.run(certificate_client(cfg).fetch_certificate("admin", validity_sec=600))
+```
+
+It uses `cert_service_hostname`/`cert_service_port` for the TCP connection and
+`tls_server_name` for TLS verification/SNI, with the configured CA file. Request
+signatures use `path_to_sign_key` and `namespace`; the selected principal provides
+the public key to certify, profile and requested validity. No server configuration
+or server modules are loaded. The old experimental client remains separate.
+
+The API raises exceptions on signing/transport errors, malformed responses or
+server rejection. OpenSSH is found as `ssh-keygen` on PATH unless an explicit
+`ssh_keygen` constructor argument is provided. Signing and networking have separate
+timeouts (120 and 30 seconds). `request_certificate()` returns the protocol
+response without writing it. `fetch_certificate()` also checks that OpenSSH can
+parse the returned user certificate, that its public-key fingerprint matches the
+configured key and that its sole principal is the selected principal. It then
+installs the certificate atomically at `path_to_certificate` with mode 0600.
+Failed requests and failed checks leave an existing certificate file untouched.
+
+The command line entry point is `sdv_org_cert_get_certificate`:
+
+```sh
+sdv_org_cert_get_certificate
+sdv_org_cert_get_certificate --principal office --validity-sec 3600
+sdv_org_cert_get_certificate --config ~/.sdv_org_cert/config.toml
+```
+
+With no options it uses the default config path and configured default principal
+and validity. The server authorizes each request against its current policy; a
+local config is only a selection snapshot.
+
 The `[paths]` section must also contain:
 
 ```toml
@@ -71,12 +210,7 @@ sudo systemctl restart sdv-org-cert
 sudo systemctl enable sdv-org-cert  # optional: start at boot
 ```
 
-## Current experiment
-
-The client command is `sdv_org_cert_tool`. It still has experimental fixed
-values in `client/cert_client.py`, including loopback destination and TLS server
-name `localhost`. Review these for the office setup. Its user configuration is
-`~/.sdv_org_cert/config.toml`; it also currently reads the server configuration.
+## Server authorization and policy
 
 Request signatures are authenticated using the request's `account` as the
 identity in `allowed_signers` (`ssh-keygen -Y verify -I account`). Multiple keys
@@ -90,16 +224,30 @@ The profiles file also requires explicit account permissions:
 ```toml
 [accounts.uwe]
 allowed_principals = ["admin", "office"]
+recommended_principal = "admin"
 
 [accounts.chris]
 allowed_principals = ["admin"]
 ```
 
+`recommended_principal` is required when an account allows multiple distinct
+principals. With one principal it is optional and defaults to that principal;
+with no principals it must be omitted and the account has no recommendation.
+An explicit recommendation must be a permitted principal. It guides provisioning
+only and does not restrict requests for other authorized principals.
+
 Account permissions and profile permissions must both allow the requested
 principal. Missing account entries and empty lists deny all principals; account
 names and their principal lists accept identifiers only, without wildcards.
-Unknown account fields are rejected. Existing profile wildcards do not override
-these account restrictions. Accounts may appear in multiple profiles.
+Unknown account fields are rejected. Each profile must list at least one
+principal, and each principal may belong to exactly one profile. Principal
+wildcards are not allowed. Every principal referenced by an account must be
+defined in a profile. These relationships are checked when loading the file,
+including `--check-config`; duplicate assignments report both profile names.
+Wildcards for profile accounts or hosts do not override account permissions.
+Accounts may use principals from multiple profiles. Nonempty profiles need not
+currently be assigned to an account; this rule prevents profiles without roles,
+not profiles without active users.
 The request still contains a single `principal`; no protocol change is needed.
 Existing profile files must add `[accounts.<name>]` entries before restarting.
 

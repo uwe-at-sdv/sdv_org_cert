@@ -38,14 +38,21 @@ def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> 
 		path_to_sig.write_bytes(signature)
 		cmd = [
 			get_config().path_to_ssh_keygen,
-			"-Y", "verify",
+			"-v","-Y", "verify",
 			"-f", get_config().path_to_allowed_signers,
 			"-I", account,
 			"-n", namespace,
 			"-s", str(path_to_sig),
 		        ]
 
-		result = subprocess.run(cmd,input=data,capture_output=True,check=True)
+		if get_config().debug:
+			print(f"server: invoking {' '.join(cmd)}")
+		try:
+			result = subprocess.run(cmd,input=data,capture_output=True,check=True)
+		except Exception as e:
+			if get_config().debug:
+				print(f"{e}")
+			raise
 
 # In case we get no exception from subprocess:
 		if result.returncode != 0:

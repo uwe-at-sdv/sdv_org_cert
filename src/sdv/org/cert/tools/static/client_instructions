@@ -3,6 +3,6 @@
 # /etc/sdv/org/cert/client_instructions
 ----------------->8---------------------------------------------
 Thank you for your co-operation. Now please send file
-/:USERDIR:/:USER:/.ssh/id_:KEYTYPE:_:USER:_:HOST:_perm.pub
+:AUTH_PUBLIC_KEY:
 to :ADMIN_EMAIL:
 -----------------8<---------------------------------------------

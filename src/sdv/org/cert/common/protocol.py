@@ -23,7 +23,7 @@ class status(StrEnum):
 
 #----- Helper -------------------------------------------------#
 def build_sdv_cert_id(req: request_gen_certificate) -> str:
-	return req.account + "_" + req.target_host
+	return req.account + "_" + req.principal
 
 def bytes_to_hex(b: bytes) -> str:
 	return ''.join([hex(int(c)).replace("x","0")[-2:] for c in b])
@@ -59,7 +59,7 @@ schema_request_gen_certificate_1: dict[Any, Any] = {
 	"title": "request_gen_certificate (major version 1)",
 	"type": "object",
 	"additionalProperties": False,
-	"required": ["account", "target_host", "profile", "public_key", "principal", "validity_sec"],
+	"required": ["account", "profile", "public_key", "principal", "validity_sec"],
 	"$defs": {
 		"identifier": {
 			"type": "string",
@@ -71,7 +71,6 @@ schema_request_gen_certificate_1: dict[Any, Any] = {
 	},
 	"properties": {
 		"account": {"$ref": "#/$defs/identifier", "description": "Authenticated identity in allowed_signers."},
-		"target_host": {"$ref": "#/$defs/identifier", "description": "Requested destination; does not bind the certificate to this host."},
 		"profile": {"$ref": "#/$defs/identifier"},
 		"public_key": {
 			"type": "string",
@@ -171,9 +170,6 @@ class payload_base:
 class request_gen_certificate(payload_base):
 # Account is also the authenticated identity in allowed_signers (-Y verify -I).
 	account: str
-# The host (id) the certificate is created for, like e.g. neoguul.
-# We deliberately restrict this to the format of an identifier.
-	target_host: str
 	profile: str
 # The user's key to be signed.
 	public_key: str
@@ -199,7 +195,6 @@ class request_gen_certificate(payload_base):
 	def to_json_object(self) -> JSON:
 		return {
 			"account": self.account,
-			"target_host": self.target_host,
 			"profile": self.profile,
 			"public_key": self.public_key,
 			"principal": self.principal,
@@ -210,7 +205,6 @@ class request_gen_certificate(payload_base):
 	def from_json_object(cls, obj: JSON) -> request_gen_certificate:
 		return cls(
 			account=validate_identifier(obj["account"]),
-			target_host=validate_identifier(obj["target_host"]),
 			profile=validate_identifier(obj["profile"]),
 			public_key=validate_string(obj["public_key"]),
 			principal=validate_identifier(obj["principal"]),

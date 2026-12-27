@@ -100,7 +100,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 			ok = await asyncio.to_thread(verify_data,hdr.to_bytes() + req_bytes, sig_bytes, req.account, get_config().namespace)
 		except subprocess.CalledProcessError as e:
 			msg = e.stderr.decode()
-			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", msg if msg else "undisclosed")
+			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", msg if msg else "undisclosed (1)")
 		except Exception as e:
 			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", str(e.__class__), str(e))
 		if not ok:
@@ -170,9 +170,12 @@ def main(argv: list[str] | None = None) -> int:
 	args = parser.parse_args(argv)
 	try:
 		print(f"server: configuration {args.config}", flush=True)
+# Config
 		load_config(args.config)
 		get_config().ensure_paths()
+# Profiles
 		load_profile_config(get_config().path_to_profiles)
+# Nonce cache
 		build_nonce_cache()
 		print(f"server: nonce database {get_config().path_to_nonce_cache}", flush=True)
 		if args.check_config:

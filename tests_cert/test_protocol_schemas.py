@@ -15,7 +15,7 @@ from sdv.org.cert.common.protocol import (
 @pytest.fixture
 def request_payload():
     return request_gen_certificate(
-        account="uwe", target_host="neoguul", profile="full",
+        account="uwe", profile="full",
         public_key="ssh-ed25519 " + base64.b64encode(struct.pack(">I", 11) + b"ssh-ed25519" + struct.pack(">I", 32) + bytes(range(32))).decode() + " test\n", principal="admin", validity_sec=43200,
     ).to_json_object()
 
@@ -35,7 +35,7 @@ def test_valid_request(request_payload, seconds):
 
 @pytest.mark.parametrize("field,value", [
     ("account", "uwe\n"), ("account", ""), ("account", "a" * 65),
-    ("account", 42), ("target_host", "host.example"), ("profile", "1profile"),
+    ("account", 42), ("profile", "1profile"),
     ("principal", "admin,office"), ("public_key", None), ("public_key", ""),
     ("validity_sec", True), ("validity_sec", "60"), ("validity_sec", 10.5),
     ("validity_sec", 9), ("validity_sec", 31536001), ("signer", "uwe"),
@@ -45,7 +45,7 @@ def test_invalid_request(request_payload, field, value):
     assert not Draft202012Validator(schema_request_gen_certificate_1).is_valid(request_payload)
 
 
-@pytest.mark.parametrize("field", ["account", "target_host", "profile", "public_key", "principal", "validity_sec"])
+@pytest.mark.parametrize("field", ["account", "profile", "public_key", "principal", "validity_sec"])
 def test_required_request_fields(request_payload, field):
     del request_payload[field]
     assert not Draft202012Validator(schema_request_gen_certificate_1).is_valid(request_payload)
@@ -132,3 +132,17 @@ def test_public_key_validation_is_still_required(request_payload):
     req = request_gen_certificate.from_json_object(request_payload)
     with pytest.raises(error_bad_public_key):
         req.validate()
+
+
+def test_request_has_no_target_host_and_rejects_old_field(request_payload):
+    import json
+    from jsonschema import ValidationError
+    from sdv.org.cert.common.protocol import build_sdv_cert_id
+
+    req = request_gen_certificate.from_bytes(json.dumps(request_payload).encode(), 0x01000000)
+    assert set(req.to_json_object()) == {'account', 'profile', 'public_key', 'principal', 'validity_sec'}
+    assert request_gen_certificate.from_bytes(req.to_bytes()) == req
+    assert build_sdv_cert_id(req) == 'uwe_admin'
+    request_payload['target_host'] = 'neoguul'
+    with pytest.raises(ValidationError, match='target_host'):
+        request_gen_certificate.from_bytes(json.dumps(request_payload).encode(), 0x01000000)

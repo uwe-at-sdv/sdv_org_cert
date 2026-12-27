@@ -4,13 +4,10 @@ import os, stat, tomllib
 from pathlib import Path
 from dataclasses import dataclass
 from sdv.org.cert.common.validation import (
-	require_bool_in_config,
-	require_int_in_config,
-	require_str_in_config,
-	require_section_in_config,
+	accessor
 	)
-from sdv.org.cert.common.exceptions import (
-	error_path_is_not_regular_file,
+from sdv.org.cert.common.files import (
+	ensure_regular_files
 	)
 
 @dataclass(frozen=True)
@@ -32,33 +29,37 @@ class config:
 
 	namespace: str
 
+
 	@classmethod
 	def from_toml(cls,path_to_toml: str) -> "config":
+		a = accessor(path_to_toml)
 		with open(path_to_toml,"rb") as fin:
 			data = tomllib.load(fin)
 
-			section_general = require_section_in_config(path_to_toml,data,"general")
+			section_general = a.require_section(data,"general")
 			debug = section_general["debug"]
 
-			section_paths = require_section_in_config(path_to_toml,data,"paths")
-			path_to_ssh_keygen = require_str_in_config(path_to_toml,section_paths,"path_to_ssh_keygen")
-			path_to_ssh_ca = require_str_in_config(path_to_toml,section_paths,"path_to_ssh_ca")
-			path_to_allowed_signers = require_str_in_config(path_to_toml,section_paths,"path_to_allowed_signers")
-			path_to_server_certificate_chain = require_str_in_config(path_to_toml,section_paths,"path_to_server_certificate_chain")
-			path_to_server_private_key = require_str_in_config(path_to_toml,section_paths,"path_to_server_private_key")
-			path_to_nonce_cache = require_str_in_config(path_to_toml,section_paths,"path_to_nonce_cache")
+			section_paths = a.require_section(data,"paths")
+			path_to_ssh_keygen = a.require_str(section_paths,"path_to_ssh_keygen")
+			path_to_ssh_ca = a.require_str(section_paths,"path_to_ssh_ca")
+			path_to_allowed_signers = a.require_str(section_paths,"path_to_allowed_signers")
+			path_to_server_certificate_chain = a.require_str(section_paths,"path_to_server_certificate_chain")
+			path_to_server_private_key = a.require_str(section_paths,"path_to_server_private_key")
+			path_to_nonce_cache = a.require_str(section_paths,"path_to_nonce_cache")
 			if not Path(path_to_nonce_cache).is_absolute():
 				raise ValueError("path_to_nonce_cache must be absolute")
-			path_to_profiles = require_str_in_config(path_to_toml,section_paths,"path_to_profiles")
+			path_to_profiles = a.require_str(section_paths,"path_to_profiles")
 
-			section_network = require_section_in_config(path_to_toml,data,"network")
-			host = require_str_in_config(path_to_toml,section_network,"host")
-			port = require_int_in_config(path_to_toml,section_network,"port")
-			max_length_of_request = require_int_in_config(path_to_toml,section_network,"max_length_of_request")
-			max_clock_skew_sec = require_int_in_config(path_to_toml,section_network,"max_clock_skew_sec")
+			section_network = a.require_section(data,"network")
+			host = a.require_str(section_network,"host")
+# Allow 0 for automatic port selection.
+			port = a.require_int_in_range(section_network,"port",0,65535)
+			max_length_of_request = a.require_int(section_network,"max_length_of_request")
+			max_clock_skew_sec = a.require_int(section_network,"max_clock_skew_sec")
 
-			section_cert = require_section_in_config(path_to_toml,data,"cert")
-			namespace = require_str_in_config(path_to_toml,section_cert,"namespace")
+			section_cert = a.require_section(data,"cert")
+			namespace = a.require_str(section_cert,"namespace")
+
 
 			return cls(
 				debug,
@@ -78,21 +79,11 @@ class config:
 
 	def ensure_paths(self) -> None:
 # Open paths read only, don't follow symlinks.
-		flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-		for p in (
-			self.path_to_ssh_keygen,
-			self.path_to_ssh_ca,
-			self.path_to_allowed_signers,
-			self.path_to_server_certificate_chain,
-			self.path_to_server_private_key,
-			self.path_to_profiles,
-			):
-			fd = os.open(p, flags)
-			file_stat = os.fstat(fd)
-			os.close(fd)
-# Regular file?
-			if not stat.S_ISREG(file_stat.st_mode):
-				raise error_path_is_not_regular_file(p)
+		ensure_regular_files((
+			self.path_to_ssh_keygen, self.path_to_ssh_ca,
+			self.path_to_allowed_signers, self.path_to_server_certificate_chain,
+			self.path_to_server_private_key, self.path_to_profiles,
+		))
 
 	def __str__(self) -> str:
 		s = ''
@@ -116,7 +107,57 @@ class config:
 		s += '\n'
 		s += '[cert]\n'
 		s += f'namespace = "{self.namespace}"\n'
+		s += '\n'
 		return s
+
+@dataclass(frozen=True)
+class provisioning_config:
+	"""Read the same TOML file without requiring the signer's private files."""
+	path_to_trusted_ca_certificate: str
+	path_to_profiles: str
+	path_to_hosts: str
+	path_to_client_instructions: str | None
+	cert_service_hostname: str
+	port: int
+	admin_name: str
+	admin_email: str
+	namespace: str
+	path_to_provisioning_script: str | None = None
+
+	@classmethod
+	def from_toml(cls, path_to_toml: str) -> "provisioning_config":
+		a = accessor(path_to_toml)
+		with open(path_to_toml, "rb") as stream:
+			data = tomllib.load(stream)
+		paths = a.require_section(data, "paths")
+		network = a.require_section(data, "network")
+		provisioning = a.require_section(data, "provisioning")
+		cert = a.require_section(data, "cert")
+		output = None
+		if "path_to_provisioning_script" in provisioning:
+			output = a.require_str(provisioning, "path_to_provisioning_script")
+			if not Path(output).is_absolute():
+				raise ValueError("provisioning.path_to_provisioning_script must be an absolute path")
+		return cls(
+			path_to_trusted_ca_certificate=a.require_str(paths, "path_to_trusted_ca_certificate"),
+			path_to_profiles=a.require_str(paths, "path_to_profiles"),
+			path_to_hosts=a.require_str(paths, "path_to_hosts"),
+			path_to_client_instructions=(a.require_str(paths, "path_to_client_instructions")
+				if "path_to_client_instructions" in paths else None),
+			cert_service_hostname=a.require_str(network, "cert_service_hostname"),
+			port=a.require_int_in_range(network, "port",1,65535),
+			admin_name=a.require_str(provisioning, "admin_name"),
+			admin_email=a.require_str(provisioning, "admin_email"),
+			namespace=a.require_str(cert, "namespace"),
+			path_to_provisioning_script=output,
+		)
+
+	def ensure_paths(self) -> None:
+		ensure_regular_files((self.path_to_trusted_ca_certificate, self.path_to_profiles,
+			self.path_to_hosts))
+		if self.path_to_client_instructions is not None:
+			ensure_regular_files((self.path_to_client_instructions,))
+
 
 DEFAULT_CONFIG_PATH = "/etc/sdv/org/cert/config.toml"
 

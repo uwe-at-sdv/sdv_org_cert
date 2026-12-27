@@ -6,6 +6,10 @@ class error_base(RuntimeError):
 	pass
 
 #----- Configuration ------------------------------------------#
+class error_invalid_profile_config(error_base):
+	def __init__(self, path: str, details: str):
+		super().__init__(f"File {path}: {details}")
+
 class error_missing_section_in_config(error_base):
 	def __init__(self,path: str, missing: str):
 		self._path = path
@@ -72,6 +76,10 @@ class error_expect_identifier(error_base):
 		self._got = got
 	def __str__(self) -> str:
 		return f"Expected identifier, got '{self._got}'."
+
+class error_expect_hostname(error_base):
+	def __init__(self, got: str):
+		super().__init__(f"Expected DNS hostname or IP address, got {got!r}.")
 
 #----- Environment --------------------------------------------#
 class error_path_is_not_regular_file(error_base):
