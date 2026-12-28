@@ -389,18 +389,25 @@ Der Rollenname "perm" kollidiert mit dem Authentifizierungssuffix und wird berei
 beim Laden von profiles.toml in Account- und Profilzuordnungen abgewiesen.
 Das eigenstaendige Provisioningskript prueft ihn zusaetzlich. Account/Geraet bleiben in provisioning-state.json stabil; dies ist
 Einrichtungszustand mit installierten Principals/Defaultprincipal; Config wird bei jedem Aufruf atomar aktualisiert. Weitere Principals koennen ergaenzt werden.
-root-ca-<cert-service-hostname>.crt und config.toml werden atomar geschrieben;
+root-ca-<cert-service-hostname>.crt und
+config_signed_by_<cert-service-hostname>_<fp>.toml werden atomar geschrieben;
 je Servicehostname bleibt eine eigene CA-Datei erhalten, Wechsel der CA fuer
 denselben Host brauchen weiterhin interaktive Bestaetigung. Die Clientconfig
 traegt einen Generator-Marker; unmarkierte manuelle Dateien werden nie
 ueberschrieben. Vorhandene markierte Configs werden bei Principal-Erweiterungen
 aktualisiert, Defaultprincipal bleibt erhalten. Weitere Configkopien wie
-config_sign_at_gilgamesh.toml sind manuell; das Abruftool schaltet sie nicht um.
+manuell gepflegte Kopien bleiben unangetastet; das Abruftool schaltet Configs
+nicht automatisch um.
 Zertifikatdateien verwenden `..._via_<cert-service-hostname>_<fp>-cert.pub`,
 wobei `<fp>` die ersten 8 Bytes des SSH-CA-SHA-256-Fingerprints als 16
 Hexzeichen sind. Userkeys bleiben unveraendert. Das Provisioning-Snapshot enthaelt
 nur diesen Fingerprint-Suffix; die CA public key-Datei wird beim Generator lokal
 gelesen und nicht in das Skript eingebettet.
+Jeder Signierer schreibt eine eigene SSH-Datei
+`sdv-org-cert-via_<cert-service-hostname>_<fp>.conf`; `~/.ssh/config` bekommt
+pro Datei einen globalen Include. Host-Aliase erhalten ebenfalls den
+Signiererzusatz, zum Beispiel `neoguul-via-gilgamesh_<fp>`, damit mehrere
+Signierer parallel geladen werden koennen, ohne SSH-Aliase zu ueberlagern.
 Kommentare aus client/config.py werden im Snapshot mitgegeben und fuer die
 erzeugte Config gerendert.
 Anleitung wird ausgegeben, nicht als Datei gespeichert. :AUTH_PUBLIC_KEY: ist

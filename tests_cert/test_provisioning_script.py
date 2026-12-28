@@ -78,6 +78,22 @@ def ca_path(home, hostname='cert.example.org'):
     return home / '.sdv_org_cert' / f'root-ca-{hostname}.crt'
 
 
+def signer_id(hostname='cert.example.org', fingerprint='0123456789abcdef'):
+    return f'{hostname}_{fingerprint}'
+
+
+def client_config_path(home, hostname='cert.example.org', fingerprint='0123456789abcdef'):
+    return home / '.sdv_org_cert' / f'config_signed_by_{signer_id(hostname, fingerprint)}.toml'
+
+
+def ssh_config_path(home, hostname='cert.example.org', fingerprint='0123456789abcdef'):
+    return home / '.ssh/config.d' / f'sdv-org-cert-via_{signer_id(hostname, fingerprint)}.conf'
+
+
+def host_alias(symbol='neoguul', hostname='cert.example.org', fingerprint='0123456789abcdef'):
+    return f'{symbol}-via-{signer_id(hostname, fingerprint)}'
+
+
 def test_first_run_and_idempotent_repeat(script, capsys):
     module, home = script
     assert module.main(args()) == 0
@@ -92,7 +108,7 @@ def test_first_run_and_idempotent_repeat(script, capsys):
     assert f'{auth(home)}.pub' in result.out
     assert 'Created directory:' in result.out
     from sdv.org.cert.client.config import config as client_config
-    installed_config = client_config.from_toml(str(home / '.sdv_org_cert/config.toml'))
+    installed_config = client_config.from_toml(str(client_config_path(home)))
     assert installed_config.account == 'alice'
     assert installed_config.device == 'notebook'
     assert installed_config.default_principal == 'admin'
@@ -104,19 +120,19 @@ def test_first_run_and_idempotent_repeat(script, capsys):
     assert set(installed_config.principals) == {'admin'}
     assert installed_config.namespace == 'sdv-test'
     assert installed_config.hosts['neoguul'].hostname == 'ssh.example.org'
-    rendered_config = (home / '.sdv_org_cert/config.toml').read_text()
+    rendered_config = client_config_path(home).read_text()
     assert '# Device comment.\ndevice = "notebook"' in rendered_config
     assert '# TLS comment.\ntls_server_name = "cert.example.org"' in rendered_config
     assert '# Private key comment.\n# Keep it private.\npath_to_private_key = ' in rendered_config
     ssh_config = (home / '.ssh/config').read_text()
-    generated_ssh = (home / '.ssh/config.d/sdv-org-cert.conf').read_text()
-    assert ssh_config.startswith('Include ~/.ssh/config.d/sdv-org-cert.conf\n')
+    generated_ssh = ssh_config_path(home).read_text()
+    assert ssh_config.startswith(f'Include ~/.ssh/config.d/{ssh_config_path(home).name}\n')
     assert generated_ssh.startswith('# managed by sdv-org-cert-provisioning v1\n')
-    assert 'Host neoguul\n' in generated_ssh
+    assert f'Host {host_alias()}\n' in generated_ssh
     assert 'IdentityFile "' + str(home / '.ssh/id_ed25519_alice_notebook_admin') + '"' in generated_ssh
     assert 'CertificateFile "' + expected_certificate + '"' in generated_ssh
     if shutil.which('ssh'):
-        effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'), 'neoguul'],
+        effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'), host_alias()],
                                    check=True, capture_output=True, text=True).stdout
         assert 'hostname ssh.example.org\n' in effective
         assert 'port 22\n' in effective
@@ -148,14 +164,15 @@ def test_saved_identity_and_additional_role(script, monkeypatch):
     assert auth(home).read_bytes() == before
     assert (home / '.ssh/id_ed25519_alice_notebook_office').exists()
     from sdv.org.cert.client.config import config as client_config
-    installed_config = client_config.from_toml(str(home / '.sdv_org_cert/config.toml'))
+    installed_config = client_config.from_toml(str(client_config_path(home)))
     assert set(installed_config.principals) == {'admin', 'office'}
     assert installed_config.default_principal == 'admin'
-    generated_ssh = (home / '.ssh/config.d/sdv-org-cert.conf').read_text()
-    assert 'Host neoguul\n' in generated_ssh
-    assert 'Host neoguul-office\n' in generated_ssh
+    generated_ssh = ssh_config_path(home).read_text()
+    assert f'Host {host_alias()}\n' in generated_ssh
+    assert f'Host {host_alias("neoguul-office")}\n' in generated_ssh
     if shutil.which('ssh'):
-        effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'), 'neoguul-office'],
+        effective = subprocess.run(['ssh', '-G', '-F', str(home / '.ssh/config'),
+                                    host_alias('neoguul-office')],
                                    check=True, capture_output=True, text=True).stdout
         assert 'hostname ssh.example.org\n' in effective
         assert 'identityfile ' + str(home / '.ssh/id_ed25519_alice_notebook_office') + '\n' in effective
@@ -324,21 +341,27 @@ def test_service_hostnames_keep_separate_ca_files_and_saved_configs(script):
     module, home = script
     assert module.main(args()) == 0
     first_ca = ca_path(home)
-    saved_config = home / '.sdv_org_cert/config_sign_at_gilgamesh.toml'
-    generated_config = home / '.sdv_org_cert/config.toml'
-    saved_config.write_bytes(generated_config.read_bytes())
-    saved_config.chmod(0o600)
+    first_client_config = client_config_path(home)
+    first_ssh_config = ssh_config_path(home)
 
     module.provisioning_data['cert_service_hostname'] = 'cert.neoguul.example.org'
     assert module.main(args()) == 0
 
     second_ca = ca_path(home, 'cert.neoguul.example.org')
+    second_client_config = client_config_path(home, 'cert.neoguul.example.org')
+    second_ssh_config = ssh_config_path(home, 'cert.neoguul.example.org')
     assert first_ca.exists() and second_ca.exists()
-    assert saved_config.read_bytes() != generated_config.read_bytes()
-    assert f'path_to_root_certificate = "{first_ca}"' in saved_config.read_text()
-    assert f'path_to_root_certificate = "{second_ca}"' in generated_config.read_text()
-    assert 'admin_via_cert.example.org_0123456789abcdef-cert.pub' in saved_config.read_text()
-    assert 'admin_via_cert.neoguul.example.org_0123456789abcdef-cert.pub' in generated_config.read_text()
+    assert first_client_config.exists() and second_client_config.exists()
+    assert first_ssh_config.exists() and second_ssh_config.exists()
+    assert f'path_to_root_certificate = "{first_ca}"' in first_client_config.read_text()
+    assert f'path_to_root_certificate = "{second_ca}"' in second_client_config.read_text()
+    assert 'admin_via_cert.example.org_0123456789abcdef-cert.pub' in first_client_config.read_text()
+    assert 'admin_via_cert.neoguul.example.org_0123456789abcdef-cert.pub' in second_client_config.read_text()
+    ssh_config = (home / '.ssh/config').read_text()
+    assert f'Include ~/.ssh/config.d/{first_ssh_config.name}\n' in ssh_config
+    assert f'Include ~/.ssh/config.d/{second_ssh_config.name}\n' in ssh_config
+    assert f'Host {host_alias()}\n' in first_ssh_config.read_text()
+    assert f'Host {host_alias("neoguul", "cert.neoguul.example.org")}\n' in second_ssh_config.read_text()
 
 
 def test_interruption_reports_completed_changes(script, monkeypatch, capsys):
@@ -377,7 +400,7 @@ def test_old_provisioning_state_migrates_and_keeps_existing_principal(script):
     state.chmod(0o600)
     assert module.main(['--principal', 'office']) == 0
     from sdv.org.cert.client.config import config as client_config
-    cfg = client_config.from_toml(str(home / '.sdv_org_cert/config.toml'))
+    cfg = client_config.from_toml(str(client_config_path(home)))
     assert cfg.default_principal == 'admin'
     assert set(cfg.principals) == {'admin', 'office'}
     migrated = json.loads(state.read_text())
@@ -389,7 +412,7 @@ def test_manual_config_is_never_overwritten(script):
     module, home = script
     client_dir = home / '.sdv_org_cert'
     client_dir.mkdir(mode=0o700)
-    config_path = client_dir / 'config.toml'
+    config_path = client_config_path(home)
     config_path.write_text('format_version = 1\n# manually maintained\n')
     config_path.chmod(0o600)
     original = config_path.read_bytes()
@@ -399,7 +422,7 @@ def test_manual_config_is_never_overwritten(script):
 
 
 @pytest.mark.parametrize('config_text', [
-    'Host neoguul\n    User mallory\n',
+    f'Host {host_alias()}\n    User mallory\n',
     'Host *\n    IdentityFile ~/.ssh/other-key\n',
 ])
 def test_ssh_alias_conflict_is_reported_before_writes(script, config_text, capsys):
@@ -421,7 +444,7 @@ def test_include_inside_host_block_is_rejected(script, capsys):
     ssh = home / '.ssh'
     ssh.mkdir(mode=0o700)
     config = ssh / 'config'
-    config.write_text('Host other\nInclude ~/.ssh/config.d/sdv-org-cert.conf\n')
+    config.write_text(f'Host other\nInclude ~/.ssh/config.d/{ssh_config_path(home).name}\n')
     config.chmod(0o600)
     assert module.main(args('--dry-run')) == 1
     assert 'inside a Host/Match block' in capsys.readouterr().err
@@ -433,7 +456,8 @@ def test_existing_global_explicit_include_is_reused(script):
     ssh = home / '.ssh'
     ssh.mkdir(mode=0o700)
     config = ssh / 'config'
-    original = 'Include ~/.ssh/config.d/sdv-org-cert.conf\n\nHost other\n    ServerAliveInterval 20\n'
+    original = (f'Include ~/.ssh/config.d/{ssh_config_path(home).name}\n\n'
+                'Host other\n    ServerAliveInterval 20\n')
     config.write_text(original)
     config.chmod(0o600)
     assert module.main(args('--dry-run')) == 0

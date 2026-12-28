@@ -82,14 +82,17 @@ other users are rejected. A changed TLS trust anchor requires interactive approv
 
 Send only the indicated `_perm.pub` file to the administrator for registration
 in `allowed_signers`. The default instructions use `:AUTH_PUBLIC_KEY:` for this
-exact path. The script writes the versioned client configuration at
-`~/.sdv_org_cert/config.toml` and updates it when you add a principal. It also
-writes managed host aliases under `~/.ssh/config.d/sdv-org-cert.conf` and adds
-a global Include to `~/.ssh/config` when needed. The recommended principal uses
-the host symbol as its alias (for example `neoguul`); additional principals use
-`host-principal` aliases (for example `neoguul-office`). Existing SSH entries
-that set a conflicting `HostName`, `Port`, `User`, `IdentityFile` or
-`CertificateFile` stop provisioning. Review aliases with `ssh -G neoguul`.
+exact path. The script writes a versioned client configuration named
+`~/.sdv_org_cert/config_signed_by_<hostname>_<fp>.toml` and updates it when you
+add a principal. It writes SSH host entries to the matching
+`~/.ssh/config.d/sdv-org-cert-via_<hostname>_<fp>.conf`; `<fp>` is the 16-digit
+SSH CA fingerprint suffix used in certificate filenames. Each signer gets a
+separate file and client configuration. The recommended principal uses aliases
+such as `neoguul-via-gilgamesh_<fp>`; additional principals include their role,
+such as `neoguul-office-via-gilgamesh_<fp>`. Each file gets an explicit global
+Include in `~/.ssh/config`. Existing SSH entries that set a conflicting
+`HostName`, `Port`, `User`, `IdentityFile` or `CertificateFile` stop
+provisioning. Review the selected alias with `ssh -G <alias>`.
 Provisioning does not install the Python package or fetch certificates
 automatically. Install the package in the user's environment and run
 `sdv_org_cert_get_certificate` when a certificate is needed. An existing
@@ -133,7 +136,7 @@ import asyncio
 from sdv.org.cert.client.config import config
 from sdv.org.cert.client.client import certificate_client
 
-cfg = config.from_toml("~/.sdv_org_cert/config.toml")
+cfg = config.from_toml("~/.sdv_org_cert/config_signed_by_<hostname>_<fp>.toml")
 response = asyncio.run(certificate_client(cfg).request_certificate())
 # Optional: request_certificate("admin", validity_sec=600)
 # Or install after validation:
@@ -161,7 +164,7 @@ The command line entry point is `sdv_org_cert_get_certificate`:
 ```sh
 sdv_org_cert_get_certificate
 sdv_org_cert_get_certificate --principal office --validity-sec 3600
-sdv_org_cert_get_certificate --config ~/.sdv_org_cert/config.toml
+sdv_org_cert_get_certificate --config ~/.sdv_org_cert/config_signed_by_<hostname>_<fp>.toml
 ```
 
 With no options it uses the default config path and configured default principal
