@@ -19,7 +19,7 @@ from sdv.org.cert.common.exceptions import (
 from sdv.org.cert.common.protocol import binary_header, request_gen_certificate, response_certificate
 from sdv.org.cert.server import profiles, sign
 from sdv.org.cert.server import main as server
-from sdv.org.cert.server.nonce import nonce_cache
+from sdv.sec.util.nonce import NonceStore
 from sdv.org.cert.client.legacy_config import config as client_config
 
 
@@ -69,9 +69,11 @@ def test_extensions_table_is_required(tmp_path):
 		profiles.profile_config.from_toml(str(path))
 
 
-def test_example_profile_loads():
+def test_example_profile_loads(tmp_path):
 	path = Path(__file__).resolve().parents[1] / "examples" / "cert-profiles.toml"
-	profile = profiles.profile_config.from_toml(str(path)).profiles["full"]
+	copy = tmp_path / "profiles.toml"
+	copy.write_bytes(path.read_bytes())
+	profile = profiles.profile_config.from_toml(str(copy)).profiles["full"]
 	assert profile.force_command == ""
 	assert profile.enabled_extensions == ("permit-pty",)
 
@@ -139,7 +141,7 @@ def test_request_signature_must_authenticate_account(tmp_path, monkeypatch, ssh_
 		max_length_of_request=8192, debug=False)
 	monkeypatch.setattr(sign, "get_config", lambda: config)
 	monkeypatch.setattr(server, "get_config", lambda: config)
-	cache = nonce_cache(str(tmp_path / "nonces.sqlite3"), max_clock_skew_sec=30)
+	cache = NonceStore(str(tmp_path / "nonces.sqlite3"), max_clock_skew_sec=30)
 	monkeypatch.setattr(server, "the_nonce_cache", cache)
 	if storage_error:
 		def fail_store(*args):

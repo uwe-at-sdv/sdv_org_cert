@@ -7,6 +7,19 @@ Python dependency. Other runtime facilities use the standard library.
 
 ## Install on the server
 
+The client, generator and server use `sdv-sec-util` for checked file access and
+persistent nonce storage. Make its wheel available to pip (for example via
+`--find-links`), or install it into the same virtual environment first.
+Keep the existing nonce database path when upgrading.
+
+For configuration and managed outputs, use directories owned by root or the
+effective user (with the corresponding primary group), without group or other
+write permissions. The same rule applies to input files; the service's SSH CA
+and TLS private keys must also exclude group and other read access. Symlinked
+path components are rejected. For temporary configuration or generator output,
+use a private directory created with `mktemp -d` under the system's sticky
+`/tmp`. The generated standalone script still runs with the standard library.
+
 From the cloned repository, using a fixed installation directory:
 
 ```sh
@@ -330,4 +343,4 @@ python -m pytest
 `tests_cert/` covers the new distribution's service integration. The previous
 Signer/Delivery implementation and its tests remain in the checkout for later
 comparison, but are not shipped in this distribution. Its documentation is
-preserved in [docs/README_SIGNER_DELIVERY.md](docs/README_SIGNER_DELIVERY.md).
+preserved in [obsolete/README_SIGNER_DELIVERY.md](obsolete/README_SIGNER_DELIVERY.md).

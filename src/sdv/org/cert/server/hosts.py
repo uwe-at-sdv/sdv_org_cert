@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-import os, stat, tomllib
+from sdv.org.cert.common.file_access import open_input
+
+import tomllib
 from pathlib import Path
 from dataclasses import dataclass
 from sdv.org.cert.common.types import (
@@ -14,9 +16,6 @@ from sdv.org.cert.common.validation import (
 	accessor,
 	validate_identifier,
 	validate_hostname,
-	)
-from sdv.org.cert.common.files import (
-	ensure_regular_files
 	)
 from typing import TypeAlias
 
@@ -32,7 +31,7 @@ class host_config:
 	@classmethod
 	def from_toml(cls,path_to_toml: str) -> "host_config":
 		a = accessor(path_to_toml)
-		with open(path_to_toml,"rb") as fin:
+		with open_input(path_to_toml) as fin:
 			data = tomllib.load(fin)
 			for node in data:
 				if node not in {"hosts",}:

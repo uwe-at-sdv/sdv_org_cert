@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-import os, stat, tomllib
+from sdv.org.cert.common.file_access import open_input
+
+import tomllib
 from pathlib import Path
 from dataclasses import dataclass
 from sdv.org.cert.common.validation import (
 	accessor, validate_identifier
 	)
-from sdv.org.cert.common.files import (
-	ensure_regular_files
-	)
+
+def check_inputs(paths: tuple[str, ...]) -> None:
+	for path in paths:
+		with open_input(path):
+			pass
 
 @dataclass(frozen=True)
 class config:
@@ -33,7 +37,7 @@ class config:
 	@classmethod
 	def from_toml(cls,path_to_toml: str) -> "config":
 		a = accessor(path_to_toml)
-		with open(path_to_toml,"rb") as fin:
+		with open_input(path_to_toml) as fin:
 			data = tomllib.load(fin)
 
 			section_general = a.require_section(data,"general")
@@ -79,11 +83,15 @@ class config:
 
 	def ensure_paths(self) -> None:
 # Open paths read only, don't follow symlinks.
-		ensure_regular_files((
-			self.path_to_ssh_keygen, self.path_to_ssh_ca,
+		check_inputs((
+			self.path_to_ssh_keygen,
 			self.path_to_allowed_signers, self.path_to_server_certificate_chain,
-			self.path_to_server_private_key, self.path_to_profiles,
+			self.path_to_profiles,
 		))
+
+		for path in (self.path_to_ssh_ca, self.path_to_server_private_key):
+			with open_input(path, private=True):
+				pass
 
 	def __str__(self) -> str:
 		s = ''
@@ -130,7 +138,7 @@ class provisioning_config:
 	@classmethod
 	def from_toml(cls, path_to_toml: str) -> "provisioning_config":
 		a = accessor(path_to_toml)
-		with open(path_to_toml, "rb") as stream:
+		with open_input(path_to_toml) as stream:
 			data = tomllib.load(stream)
 		paths = a.require_section(data, "paths")
 		network = a.require_section(data, "network")
@@ -166,14 +174,14 @@ class provisioning_config:
 		)
 
 	def ensure_paths(self) -> None:
-		ensure_regular_files((self.path_to_trusted_ca_certificate, self.path_to_profiles,
+		check_inputs((self.path_to_trusted_ca_certificate, self.path_to_profiles,
 			self.path_to_hosts))
 		if self.path_to_ssh_ca_public_key is not None:
-			ensure_regular_files((self.path_to_ssh_ca_public_key,))
+			check_inputs((self.path_to_ssh_ca_public_key,))
 		if self.path_to_client_instructions is not None:
-			ensure_regular_files((self.path_to_client_instructions,))
+			check_inputs((self.path_to_client_instructions,))
 		if self.path_to_client_instructions_keygen is not None:
-			ensure_regular_files((self.path_to_client_instructions_keygen,))
+			check_inputs((self.path_to_client_instructions_keygen,))
 
 
 DEFAULT_CONFIG_PATH = "/etc/sdv/org/cert/config.toml"

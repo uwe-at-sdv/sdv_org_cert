@@ -28,9 +28,7 @@ from sdv.org.cert.server.sign import (
 	sign,
 	verify_data,
 	)
-from sdv.org.cert.server.nonce import (
-	nonce_cache,
-	)
+from sdv.sec.util.nonce import NonceStore
 from sdv.org.cert.server.config import (
 	DEFAULT_CONFIG_PATH,
 	load_config,
@@ -44,12 +42,12 @@ from typing import (
 	cast,
 	)
 
-the_nonce_cache: nonce_cache | None = None
+the_nonce_cache: NonceStore | None = None
 def build_nonce_cache() -> None:
 	global the_nonce_cache
-	the_nonce_cache = nonce_cache(get_config().path_to_nonce_cache, max_clock_skew_sec=get_config().max_clock_skew_sec,
+	the_nonce_cache = NonceStore(get_config().path_to_nonce_cache, max_clock_skew_sec=get_config().max_clock_skew_sec,
 		request_delay_sec=DEFAULT_SIGNING_TIMEOUT_SEC + DEFAULT_NETWORK_TIMEOUT_SEC)
-def get_nonce_cache() -> nonce_cache:
+def get_nonce_cache() -> NonceStore:
 	assert the_nonce_cache is not None
 	return the_nonce_cache
 

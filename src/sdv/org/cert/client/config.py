@@ -6,9 +6,10 @@ The legacy experimental client keeps its separate, unversioned configuration.
 """
 from __future__ import annotations
 
+from sdv.org.cert.common.file_access import open_input, publish
+
 import json
 import os
-import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,7 +115,7 @@ class config:
 	@classmethod
 	def from_toml(cls, path_to_toml: str = DEFAULT_CONFIG_PATH) -> config:
 		path = Path(path_to_toml).expanduser()
-		with path.open('rb') as stream:
+		with open_input(path) as stream:
 			return cls.from_dict(tomllib.load(stream), source=str(path))
 
 	@classmethod
@@ -234,16 +235,4 @@ class config:
 		"""Atomically publish a 0600 config; the parent must already exist."""
 		content = self.to_toml()
 		path = Path(path_to_toml).expanduser()
-		fd, name = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.tmp', dir=path.parent)
-		temporary = Path(name)
-		try:
-			with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as stream:
-				stream.write(content)
-				stream.flush()
-				os.fsync(stream.fileno())
-			if overwrite:
-				os.replace(temporary, path)
-			else:
-				os.link(temporary, path)
-		finally:
-			temporary.unlink(missing_ok=True)
+		publish(path, content.encode('utf-8'), replace=overwrite)

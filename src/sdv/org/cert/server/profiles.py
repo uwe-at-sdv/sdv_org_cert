@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from sdv.org.cert.common.file_access import open_input
+
 import tomllib
 from pathlib import Path
 from dataclasses import dataclass
 from sdv.org.cert.common.exceptions import (
-	error_path_is_not_regular_file,
 	error_integer_out_of_bounds,
 	error_missing_section_in_config,
 	error_unauthorized,
@@ -73,7 +74,7 @@ class profile_config:
 	@classmethod
 	def from_toml(cls,path_to_toml: str) -> "profile_config":
 		a = accessor(path_to_toml)
-		with open(path_to_toml,"rb") as fin:
+		with open_input(path_to_toml) as fin:
 			data = tomllib.load(fin)
 			for node in data:
 				if node not in {"accounts", "profiles"}:

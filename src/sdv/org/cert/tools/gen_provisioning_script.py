@@ -2,11 +2,11 @@
 """Generate a standalone provisioning script from public server configuration."""
 from __future__ import annotations
 
+from sdv.org.cert.common.file_access import open_input, publish
+
 import argparse
-import os
 import re
 import sys
-import tempfile
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
@@ -60,13 +60,16 @@ def load_snapshot(
 	cfg: provisioning_config,
 	log: Callable[..., None] = _info,
 ) -> provisioning_snapshot:
-	cfg.ensure_paths()
-	trusted_ca_certificate = Path(cfg.path_to_trusted_ca_certificate).read_text(encoding='utf-8')
+	def read_text(path: str) -> str:
+		with open_input(path) as stream:
+			return stream.read().decode('utf-8')
+
+	trusted_ca_certificate = read_text(cfg.path_to_trusted_ca_certificate)
 	if cfg.path_to_ssh_ca_public_key is None:
 		raise ValueError('path_to_ssh_ca_public_key or path_to_ssh_ca is required for certificate naming')
-	ssh_ca_public_key = Path(cfg.path_to_ssh_ca_public_key).read_text(encoding='utf-8')
+	ssh_ca_public_key = read_text(cfg.path_to_ssh_ca_public_key)
 	def instructions(path: str | None, resource: str) -> str:
-		text = Path(path).read_text(encoding='utf-8') if path is not None else read_resource(resource)
+		text = read_text(path) if path is not None else read_resource(resource)
 		return expand_admin_instructions(text, cfg.admin_name, cfg.admin_email)
 
 
@@ -105,18 +108,7 @@ def write_script(path: Path, script: str, *, force: bool = False) -> None:
 	it does not follow a destination symlink. Permissions stay private (0600).
 	"""
 	compile(script, str(path), 'exec')
-	fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.tmp', dir=path.parent)
-	try:
-		with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as stream:
-			stream.write(script)
-			stream.flush()
-			os.fsync(stream.fileno())
-		if force:
-			os.replace(temporary, path)
-		else:
-			os.link(temporary, path)
-	finally:
-		Path(temporary).unlink(missing_ok=True)
+	publish(path, script.encode('utf-8'), replace=force)
 
 
 def main(argv: list[str] | None = None) -> int:

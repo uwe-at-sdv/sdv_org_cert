@@ -193,7 +193,7 @@ def test_atomic_writer_conflicts_and_symlinks(data, tmp_path, monkeypatch):
         cfg.write(str(link))
     cfg.write(str(link), overwrite=True)
     assert not link.is_symlink()
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OSError('simulated publish failure')
     monkeypatch.setattr(os, 'replace', fail)
     before = target.read_bytes()
@@ -215,10 +215,12 @@ def test_duplicate_toml_and_legacy_format_rejected(tmp_path):
 
 def test_loading_does_not_import_server_modules(tmp_path):
     source = str(EXAMPLE.parents[1] / 'src')
-    result = subprocess.run([sys.executable, '-I', '-S', '-c',
+    path = tmp_path / 'client.toml'
+    path.write_bytes(EXAMPLE.read_bytes())
+    result = subprocess.run([sys.executable, '-I', '-c',
         'import sys; sys.path.insert(0, sys.argv[1]); '
         'from sdv.org.cert.client.config import config; '
         'config.from_toml(sys.argv[2]); '
         'assert not any(n.startswith("sdv.org.cert.server") for n in sys.modules)',
-        source, str(EXAMPLE)], capture_output=True, text=True, cwd=tmp_path)
+        source, str(path)], capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stderr

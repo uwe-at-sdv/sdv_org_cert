@@ -1,6 +1,8 @@
 """Certificate request API using only explicit client configuration."""
 from __future__ import annotations
 
+from sdv.org.cert.common.file_access import open_input
+
 import asyncio
 import dataclasses
 import os
@@ -52,7 +54,8 @@ class certificate_client:
 		self.signing_timeout_sec = signing_timeout_sec
 
 	def make_client_context(self) -> ssl.SSLContext:
-		context = ssl.create_default_context(cafile=self.config.path_to_root_certificate)
+		with open_input(self.config.path_to_root_certificate) as stream:
+			context = ssl.create_default_context(cadata=stream.read().decode('ascii'))
 		context.minimum_version = ssl.TLSVersion.TLSv1_2
 		context.check_hostname = True
 		context.verify_mode = ssl.CERT_REQUIRED
@@ -66,9 +69,11 @@ class certificate_client:
 		seconds = entry.default_validity_sec if validity_sec is None else validate_int(validity_sec)
 		if not 10 <= seconds <= entry.max_validity_sec:
 			raise error_client(f'Validity must be between 10 and {entry.max_validity_sec} seconds')
+		with open_input(entry.path_to_public_key) as stream:
+			public_key = stream.read().decode('utf-8')
 		request = request_gen_certificate(
 			account=self.config.account, profile=entry.profile,
-			public_key=Path(entry.path_to_public_key).read_text(encoding='utf-8'),
+			public_key=public_key,
 			principal=selected, validity_sec=seconds,
 		)
 		request.validate()

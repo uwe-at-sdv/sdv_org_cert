@@ -68,6 +68,7 @@ def test_runtime_loader_ignores_provisioning_fields(tmp_path, extra):
     # All runtime files are readable, but no provisioning file exists.
     data = tmp_path / 'runtime-file'
     data.write_text('runtime')
+    data.chmod(0o600)
     import re
     text = re.sub(r'(path_to_(?!nonce_cache)\w+) = "[^"]*"',
                   lambda match: match[1] + ' = ' + json.dumps(str(data)), text)
@@ -197,7 +198,7 @@ def test_atomic_output_cleanup_and_symlinks(tmp_path, monkeypatch):
     assert not target.is_symlink()
     assert victim.read_text() == 'keep'
     assert target.stat().st_mode & 0o777 == 0o600
-    def fail_replace(*args):
+    def fail_replace(*args, **kwargs):
         raise OSError('simulated publish failure')
     monkeypatch.setattr(os, 'replace', fail_replace)
     with pytest.raises(OSError, match='simulated'):

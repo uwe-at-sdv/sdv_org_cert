@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sdv.org.cert.common.file_access import open_input, publish
+
 import argparse
 import os
 import subprocess
@@ -39,25 +41,13 @@ def write_unit(content: str, destination: Path, *, replace: bool = False) -> boo
 	if destination.is_symlink():
 		raise ValueError(f"refusing to replace symlink: {destination}")
 	if destination.exists():
-		if destination.read_text(encoding="utf-8") == content:
+		with open_input(destination) as stream:
+			identical = stream.read() == content.encode("utf-8")
+		if identical:
 			return False
 		if not replace:
 			raise FileExistsError(f"{destination} already exists; review it before using --force")
-	fd, name = tempfile.mkstemp(prefix=f".{UNIT_NAME}-", dir=destination.parent)
-	temporary_path = Path(name)
-	try:
-		with os.fdopen(fd, "w", encoding="utf-8") as output:
-			output.write(content)
-			output.flush()
-			os.fchmod(output.fileno(), 0o644)
-			os.fsync(output.fileno())
-		if replace:
-			os.replace(temporary_path, destination)
-		else:
-			# Atomic no-clobber publication also protects against concurrent installers.
-			os.link(temporary_path, destination)
-	finally:
-		temporary_path.unlink(missing_ok=True)
+	publish(destination, content.encode('utf-8'), mode=0o644, replace=replace)
 	return True
 
 

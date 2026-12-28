@@ -214,3 +214,168 @@ Gemeinsame Abnahmekriterien
 - Dokumentieren, welche Garantien das Modul gibt und welche Voraussetzungen
   Dienstbenutzer, Dateisystem, OpenSSH und aufrufende Anwendung erfuellen muessen.
 
+Uebergabe an den Codexclient im Repository sdv_sec_util
+======================================================
+
+Erster Arbeitsauftrag (praezisiert das fruehere "vorlaeufig im Signer"):
+Im neuen Repository eine eigenstaendig installierbare Distribution mit
+src/sdv/sec/util/{files,nonce,exceptions}.py aufbauen. Der Importname ist
+sdv.sec.util. sdv und sdv.sec als gemeinsame Namespace-Packages behandeln.
+Die beiden Module sollen mit der Python-Standardbibliothek auskommen.
+SSH-Signaturen, Hardwaremodule und die Umstellung der Verbraucher sind spaetere
+Arbeitspakete. Das generierte Provisioningskript muss weiterhin standalone laufen.
+
+Lokale Referenz: /server/devel/sdv/privat/uwe/source/sdv_org_signer/package
+Alle folgenden Quellpfade sind relativ dazu. Den aktuellen Arbeitsbaum lesen:
+die Aenderungen am Zeitfenster koennen neuer sein als der letzte Commit.
+
+1. nonce.py: vorhandenen Vertrag zuerst portieren
+-------------------------------------------------
+
+- src/sdv/org/cert/server/nonce.py und tests_cert/test_nonce.py zusammen
+  uebernehmen. Beim Anpassen der Imports auch den Python-Code im Subprozess
+  des Persistenztests beachten. src/sdv/org/cert/server/main.py zeigt die
+  Reihenfolge Vorpruefung, Signaturpruefung, Reservierung, Ausstellung und
+  die Benutzung aus einem Workerthread.
+- Empfohlener Startvertrag: NonceStore(path, max_clock_skew_sec=30,
+  max_entries=100000, *, request_delay_sec=0). check_and_store liefert True
+  nach erfolgreichem Commit, False fuer Replay oder ungueltige Zeit. Bei
+  Kapazitaetsgrenze eigene NonceStoreFullError, bei DB-Fehler Ausnahme.
+  Damit bleibt die Entscheidung des heutigen Aufrufers beim Portieren erhalten.
+  close() ist idempotent; with als bequeme Form ergaenzen.
+- Beide Zeitgrenzen sind inklusiv: now - skew - delay <= timestamp <= now + skew.
+  Der Signierer uebergibt derzeit 150 s zusaetzlich fuer Signieren und Transport.
+  Andere Verbraucher waehlen ihren eigenen Wert. is_timestamp_valid ist nur
+  eine Vorpruefung. Die verbindliche Pruefung liest die Uhr nach BEGIN IMMEDIATE.
+- Dateiformat v1 erhalten (PRAGMA user_version=1, Tabellen nonces und state).
+  Transaktion, Commit-Fehlerbehandlung, Aufraeumgrenze und Zeituntergrenze
+  gemeinsam portieren. Abnahmetest: Mit dem bisherigen Store eine Test-DB
+  anlegen, eine Nonce reservieren, schliessen, mit dem neuen Store oeffnen:
+  dieselbe Nonce bleibt gesperrt, eine frische wird akzeptiert. Nur temporaere
+  Daten verwenden. Gleichzeitige Reservierung auch mit zwei Verbindungen testen.
+- SQLite oeffnet Datenbank und Journal selbst per Pfad. Ein privates, dauerhaft
+  geschuetztes Zustandsverzeichnis als Voraussetzung dokumentieren. Getrennte
+  Stores fuer Signierer und SPA vorsehen. Eine neue Datenbank beim Paketwechsel
+  wuerde die Replay-Historie verwerfen.
+
+2. files.py: mit einem lesenden Aufrufer beginnen
+------------------------------------------------
+
+- src/sdv/org/cert/common/files.py enthaelt nur ensure_regular_files().
+  Es oeffnet mit O_NOFOLLOW und O_NONBLOCK, prueft per fstat und schliesst
+  sofort. src/sdv/org/cert/server/{config,hosts}.py zeigen den Bedarf.
+  Der erste durchgaengige Anwendungsfall ist tomllib.load(stream) direkt
+  innerhalb von with open_checked(...). Der Stream besitzt seinen Deskriptor.
+- Zuerst FilePolicy, DirectoryPolicy und lesenden Zugriff implementieren.
+  Beim ersten Meilenstein nur benoetigte Policyvarianten anbieten. Tests im
+  temporaeren Verzeichnis mit der UID des Testprozesses muessen ohne root
+  laufen. Neben regulaeren Dateien einen Symlink im Elternpfad, einen Symlink
+  am Ziel, eine FIFO (Pruefung darf nicht blockieren) und einen ausgetauschten
+  Pfad nach dem Oeffnen pruefen. Bei Fehlern alle Deskriptoren schliessen.
+- write_atomic als zweiten Meilenstein nach dem obigen Schreibvertrag bauen.
+  Reale Anwendungsbeispiele sind write_script in tools/gen_provisioning_script.py
+  und install_certificate in client/client.py (beide unter src/sdv/org/cert/).
+  Das Template tools/static/provisioning_script.py.in im selben Baum zeigt
+  zusaetzlich Benutzerdateien mit anderen Eigentuemerregeln. Seine
+  Vorabpruefung und sein Aenderungsbericht gehoeren zum Provisioning.
+- Abnahme fuer das Paket: Wheel bauen, in ein frisches venv installieren und
+  von ausserhalb des Checkouts beide Module importieren. Pytests fuer files
+  und nonce gegen das installierte Paket ausfuehren. Ein kurzes README-Beispiel
+  pro Modul soll Besitz des Streams bzw. Lebensdauer der DB-Verbindung und
+  das Fehlerverhalten am Aufruf zeigen.
+
+Rueckintegration in sdv.org.cert nach Sichtung von sdv-sec-util 0.1.0
+--------------------------------------------------------------------
+
+Stand: Das Venv ../venv-3.14-wtrl importiert files und nonce aus
+/server/devel/sdv/privat/uwe/source/sdv_sec_util/package/src/sdv/sec/util.
+Beide Distributionen verlangen Python >=3.12. In sdv-org-cert fehlt noch die
+Laufzeitabhaengigkeit in pyproject.toml; fuer den Buerotest beide Wheels bzw.
+eine Installationsquelle bereitstellen. Quellpfade unten relativ zu src/sdv/org/cert.
+
+1. NonceStore zuerst, als eigene Aenderung.
+   server/main.py (Aufbau, Typen, Vorpruefung, Reservierung, Shutdown) von
+   server.nonce.nonce_cache auf sdv.sec.util.nonce.NonceStore umstellen.
+   Bestehenden DB-Pfad, skew, request_delay_sec=120+30, Aufruf nach erfolgreicher
+   Signaturpruefung und asyncio.to_thread beibehalten. Schema v1, persistenter
+   Zeitboden, Bool-Ergebnis und close() stimmen im gelesenen Code ueberein.
+   Die Kapazitaetsausnahme heisst jetzt NonceStoreFullError, SQLite-Fehler
+   kommen weiterhin als sqlite3.Error. Im Dienst muessen beide die Ausstellung
+   stoppen. Fuer diesen Schritt fehlt keine Store-Funktion.
+   Abnahme: Mit der bisherigen Klasse eine temporaere DB anlegen, Nonce
+   reservieren, schliessen, mit dem neuen Store dieselbe DB oeffnen: Replay
+   abgewiesen, frische Nonce angenommen. Hier die Dienstintegration
+   (tests_cert/test_profiles_signing.py und Server-Fixtures) behalten. Tests
+   fuer interne SQLite-Details aus tests_cert/test_nonce.py mit denen im
+   Util-Paket abgleichen; nach dem Wechsel keine zweite Implementierung pflegen.
+
+2. Server-TOML und Eingaben des Generators.
+   server/config.py: beide from_toml (Dienst und Provisioning);
+   server/profiles.py und server/hosts.py: jeweiliges from_toml.
+   tomllib.load direkt auf dem Stream aus open_checked aufrufen. Fuer
+   root:root unter /etc passen die Defaults, sofern die ganze Kette passt.
+   tools/gen_provisioning_script.py:load_snapshot: TLS-CA, oeffentlicher
+   SSH-CA-Key und beide externen Anleitungstexte ebenso lesen, dann UTF-8
+   dekodieren. Paketressourcen weiter ueber importlib.resources beziehen.
+   common/files.py:ensure_regular_files ist eine Startpruefung. Die
+   ensure_paths-Aufrufe pro Eingabe sichten; nach einer Pfadpruefung und
+   erneutem open wird nicht zwingend derselbe Inode gelesen. Fuer von Dritten
+   geoeffnete Pfade gilt Punkt 5.
+
+3. Schreibstellen einzeln migrieren.
+   - tools/gen_provisioning_script.py:write_script und client/config.py:write:
+     write_atomic(directory, name, bytes, mode=0o600, replace=force/overwrite)
+     passt zur Veroeffentlichung. Zielverzeichnis, relative CLI-Pfade und Fehler
+     beim Ersetzen zuerst klaeren. Der Generator kompiliert das Skript vorher.
+     Der uebliche Testaufruf mit --output unter /tmp braucht eine bewusste
+     Verzeichnisregel; die Root-Defaultpolicy lehnt /tmp ab.
+   - server/install_service.py:write_unit: Modus 0644, identischen Inhalt
+     erkennen, Rueckgabe fuer daemon-reload und Ablehnen vorhandener Symlinks
+     erhalten. Der reine Schreibteil passt; write_atomic(replace=True)
+     ersetzt auch einen Symlink als Verzeichniseintrag. Vorabvergleich allein garantiert bei
+     konkurrierendem Austausch keine bedingte Veroeffentlichung.
+   - client/client.py:install_certificate zuletzt: die vorhandene Methode
+     lehnt Symlinks, Hardlinks und nichtregulaere Ziele ab und vergleicht vor
+     dem Ersetzen Geraet/Inode erneut. write_atomic(replace=True) hat diesen
+     Vertrag nicht. Bestehende Pruefung nicht durch ein pauschales replace
+     verlieren. Fuer eine neue API zuerst festlegen, welche konkurrierenden
+     Schreiber unterstuetzt werden; ein stat unmittelbar vor replace ist kein
+     atomarer Vergleich mit Austausch.
+
+4. Client-Lesezugriffe und konkrete Rueckfragen an sdv-sec-util.
+   - client/config.py:from_toml und client/client.py:make_request (Public Key)
+     koennen aus einem geprueften Benutzerverzeichnis lesen. Das typische
+     /home/uwe/.ssh mischt root- und benutzereigene Komponenten. Die benoetigte
+     API ist im Projekt-Venv verfuegbar. Fuer ein Home unter root:root-Vorfahren:
+     open_directory_checked(home_path, user_dir_policy) oeffnet das Home;
+     home.open_directory(".ssh", user_dir_policy) bzw. ".sdv_org_cert" oeffnet
+     genau ein Kind relativ zum gehaltenen Deskriptor. Beide Handles mit with
+     verwalten. Die Datei ueber child.open_checked(name, user_file_policy)
+     lesen. Erwartete UID/GID anhand der Installation festlegen. Uebergebene CLI-Pfade
+     ausserhalb des Homes weiterhin als eigenen Anwendungsfall behandeln.
+   - FilePolicy prueft Typ, UID/GID und Modus; eine Anforderung st_nlink == 1
+     laesst sich nicht ausdruecken. Optionales Kriterium nur dort ergaenzen,
+     wo der Verbraucher es braucht. FilePolicyError und FilePublishedError
+     sind keine OSError. CLI-Fehlermeldungen anpassen: bei FilePublishedError
+     ist die Datei bereits sichtbar. Fehler beim Oeffnen bzw. bei Policy-
+     Verletzungen mit dem betroffenen Pfad ergaenzen.
+   - Fuer mypy beim Wheel-Bau py.typed mitliefern; im gelesenen util-Quellbaum
+     fehlt der Marker. Das Editable im Entwickler-Venv allein prueft die
+     Typinformationen des installierten Wheels nicht.
+
+5. Grenzen der Umstellung.
+   client/client.py:make_client_context kann fuer den PEM-Vertrauensanker
+   geprueften Text als cadata verwenden. server/main.py:load_cert_chain,
+   server/sign.py (ssh-keygen, CA, allowed_signers), die Client-Signatur und
+   Schluesselinspektion durch ssh-keygen sowie SQLite oeffnen Pfade selbst.
+   Hier dauerhaft geschuetzte Dateien und Verzeichnisse als Betriebsanforderung
+   festhalten; private temporaere Arbeitsdateien getrennt betrachten.
+   tools/static/provisioning_script.py.in laeuft auf einem frischen Client
+   standalone: keine Paketimporte einbauen. client/cert_client.py und
+   client/legacy_config.py sind Altcode ausserhalb des aktuellen Abruf-CLI;
+   vor einer Portierung ueber deren weitere Nutzung entscheiden (insbesondere
+   der feste Debug-Ausgabepfad /tmp/data in cert_client.py).
+
+Empfohlene erste Abnahme nach dem Nonce-Wechsel: Diensttests mit einer
+uebernommenen Testdatenbank, danach ein einzelner TOML-Loader unter /etc als
+Referenz fuer die Dateipolicy. Erst anschliessend die Benutzerpfade portieren.
