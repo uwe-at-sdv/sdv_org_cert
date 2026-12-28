@@ -121,9 +121,11 @@ class certificate_client:
 		writer: asyncio.StreamWriter | None = None
 		try:
 			async with asyncio.timeout(self.timeout_sec):
+				host=self.config.cert_service_hostname
+				port=self.config.cert_service_port
+				print_note(f"Connecting {host}:{port}...")
 				reader, writer = await asyncio.open_connection(
-					host=self.config.cert_service_hostname,
-					port=self.config.cert_service_port,
+					host=host,port=port,
 					ssl=context, server_hostname=self.config.tls_server_name,
 				)
 				writer.write(packet)
@@ -255,5 +257,6 @@ class certificate_client:
 								validity_sec: int | None = None) -> Path:
 		"""Request, verify and atomically install the selected principal certificate."""
 		selected = self.config.default_principal if principal is None else principal
-		response = await self.request_certificate(selected, validity_sec=validity_sec)
+# Hardcoded timeout, maybe make it a clientside config.
+		response = await asyncio.wait_for(self.request_certificate(selected, validity_sec=validity_sec),timeout=5)
 		return self.install_certificate(response.certificate, selected)

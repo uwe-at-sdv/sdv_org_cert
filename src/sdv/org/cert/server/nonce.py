@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Iterator
 
 
-class nonce_cache_full(RuntimeError):
+class error_nonce_cache_full(RuntimeError):
 	"""Keine freie Kapazitaet: gueltige Eintraege werden niemals verdraengt."""
 
 
 class nonce_cache:
 	def __init__(self, path_to_nonce_cache: str, max_clock_skew_sec: int = 30, max_entries: int = 100000):
+# Validieren
 		if type(max_clock_skew_sec) is not int or max_clock_skew_sec < 0:
 			raise ValueError("max_clock_skew_sec must be a nonnegative integer")
 		if type(max_entries) is not int or max_entries < 1:
@@ -28,9 +29,10 @@ class nonce_cache:
 		path = Path(path_to_nonce_cache)
 		if not path.is_absolute():
 			raise ValueError("path_to_nonce_cache must be absolute")
+# Pfad zur Datenbank anlegen. Typischerweise ist das sowas wie /var/lib/<projektspezifisch>
 		path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-		# Neue Dateien von Anfang an mit 0600 anlegen, auch ohne systemd-UMask.
-		# Eine vorhandene leere/beschaedigte Datei wird NICHT neu initialisiert.
+# Neue Dateien von Anfang an mit 0600 anlegen, auch ohne systemd-UMask.
+# Eine vorhandene leere/beschaedigte Datei wird NICHT neu initialisiert.
 		try:
 			fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
 		except FileExistsError:
@@ -44,14 +46,14 @@ class nonce_cache:
 		self.max_entries = max_entries
 		self._lock = threading.Lock()
 		self._closed = False
-		# SQL-Transaktionen steuern wir explizit (isolation_level=None).
-		# check_same_thread=False erlaubt to_thread(); unser Lock serialisiert
-		# alle Zugriffe auf DIESE Verbindung. SQLite sperrt weitere Verbindungen.
+# SQL-Transaktionen steuern wir explizit (isolation_level=None).
+# check_same_thread=False erlaubt to_thread(); unser Lock serialisiert
+# alle Zugriffe auf DIESE Verbindung. SQLite sperrt weitere Verbindungen.
 		self._db = sqlite3.connect(str(path), timeout=5, isolation_level=None, check_same_thread=False)
 		try:
-			# Rollback-Journal: vor Aenderungen sichert SQLite die alten Seiten.
-			# EXTRA synchronisiert auch das Verzeichnis nach Entfernen des Journals.
-			# COMMIT muss dauerhaft sein, bevor die Zertifikatsausstellung beginnt.
+# Rollback-Journal: vor Aenderungen sichert SQLite die alten Seiten.
+# EXTRA synchronisiert auch das Verzeichnis nach Entfernen des Journals.
+# COMMIT muss dauerhaft sein, bevor die Zertifikatsausstellung beginnt.
 			self._db.execute("PRAGMA journal_mode=DELETE")
 			self._db.execute("PRAGMA synchronous=EXTRA")
 			with self._transaction() as db:
@@ -75,14 +77,14 @@ class nonce_cache:
 	@contextmanager
 	def _transaction(self) -> Iterator[sqlite3.Connection]:
 		with self._lock:
-			# IMMEDIATE reserviert die Schreibtransaktion VOR dem Nachsehen.
-			# Sonst koennten zwei Verbindungen dieselbe Nonce als neu ansehen.
+# IMMEDIATE reserviert die Schreibtransaktion VOR dem Nachsehen.
+# Sonst koennten zwei Verbindungen dieselbe Nonce als neu ansehen.
 			self._db.execute("BEGIN IMMEDIATE")
 			try:
 				yield self._db
 				self._db.execute("COMMIT")
 			except BaseException:
-				# Auch ein fehlgeschlagenes COMMIT darf niemals Erfolg liefern.
+# Auch ein fehlgeschlagenes COMMIT darf niemals Erfolg liefern.
 				if self._db.in_transaction:
 					self._db.execute("ROLLBACK")
 				raise
@@ -93,30 +95,30 @@ class nonce_cache:
 
 	def check_and_store(self, nonce: bytes, req_timestamp: int) -> bool:
 		with self._transaction() as db:
-			# Erst NACH Erhalt der Sperre die Zeit lesen: Sperrwartezeit mitzaehlen.
+# Erst NACH Erhalt der Sperre die Zeit lesen: Sperrwartezeit mitzaehlen.
 			now = time.time()
 			if abs(now - req_timestamp) > self.max_clock_skew_sec:
 				return False
-			# Diese Grenze darf nie sinken, auch nicht bei Uhrkorrektur, Neustart
-			# oder einer spaeter vergroesserten Clock-Skew-Konfiguration.
+# Diese Grenze darf nie sinken, auch nicht bei Uhrkorrektur, Neustart
+# oder einer spaeter vergroesserten Clock-Skew-Konfiguration.
 			floor = max(db.execute("SELECT min_timestamp FROM state WHERE id=1").fetchone()[0],
 				now - self.max_clock_skew_sec)
 			db.execute("UPDATE state SET min_timestamp=? WHERE id=1", (floor,))
-			# Strikt '<': am Rand des inklusiven Annahmefensters noch aufbewahren.
-			# Loeschung und Grenze werden zusammen committed. Alte Requests koennen
-			# dadurch auch nach einem Ruecksprung der Uhr nicht wieder gueltig werden.
+# Strikt '<': am Rand des inklusiven Annahmefensters noch aufbewahren.
+# Loeschung und Grenze werden zusammen committed. Alte Requests koennen
+# dadurch auch nach einem Ruecksprung der Uhr nicht wieder gueltig werden.
 			db.execute("DELETE FROM nonces WHERE request_timestamp < ?", (floor,))
 			if req_timestamp < floor:
 				return False
-			# '?' sind Parameter, kein per Stringformatierung eingebautes SQL.
-			# Python bytes werden von sqlite3 als BLOB (Binaerdaten) gespeichert.
+# '?' sind Parameter, kein per Stringformatierung eingebautes SQL.
+# Python bytes werden von sqlite3 als BLOB (Binaerdaten) gespeichert.
 			if db.execute("SELECT 1 FROM nonces WHERE nonce=?", (nonce,)).fetchone():
 				return False
 			if db.execute("SELECT count(*) FROM nonces").fetchone()[0] >= self.max_entries:
-				raise nonce_cache_full("Nonce cache is full; retry with a new request later")
+				raise error_nonce_cache_full("Nonce cache is full; retry with a new request later")
 			db.execute("INSERT INTO nonces VALUES (?, ?)", (nonce, req_timestamp))
-		# Erst NACH erfolgreichem COMMIT True zurueckgeben. Fehler propagieren
-		# zum Requesthandler, der dann kein Zertifikat ausstellen darf.
+# Erst NACH erfolgreichem COMMIT True zurueckgeben. Fehler propagieren
+# zum Requesthandler, der dann kein Zertifikat ausstellen darf.
 		return True
 
 	def close(self) -> None:

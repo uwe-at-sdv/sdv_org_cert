@@ -59,7 +59,7 @@ python3 setup-cert.py --account alice --device notebook
 It prepares `~/.ssh`, `~/.sdv_org_cert`, an Ed25519 authentication key ending in
 `_perm`, a key for the recommended role, and
 `~/.sdv_org_cert/root-ca-<cert-service-hostname>.crt`.
-Each role certificate path also includes `via_<cert-service-hostname>_<fp>`,
+Each role certificate path also includes `via_<signer-name>_<fp>`,
 where `<fp>` is the first 8 bytes of the SSH user CA SHA-256 fingerprint, written
 as 16 lowercase hex characters. The private/public key paths do not include this
 suffix. The generator reads the SSH CA public key from `path_to_ssh_ca_public_key`
@@ -82,10 +82,13 @@ other users are rejected. A changed TLS trust anchor requires interactive approv
 
 Send only the indicated `_perm.pub` file to the administrator for registration
 in `allowed_signers`. The default instructions use `:AUTH_PUBLIC_KEY:` for this
-exact path. The script writes a versioned client configuration named
-`~/.sdv_org_cert/config_signed_by_<hostname>_<fp>.toml` and updates it when you
+exact path. Set the optional server setting `network.cert_service_hostalias` to use a short
+name such as `neoguul` in the signer ID. Otherwise the generator uses
+`cert_service_hostname`. After installation the script prints the certificate
+retrieval command for the generated configuration. The script writes a versioned client configuration named
+`~/.sdv_org_cert/config_signed_by_<signer-name>_<fp>.toml` and updates it when you
 add a principal. It writes SSH host entries to the matching
-`~/.ssh/config.d/sdv-org-cert-via_<hostname>_<fp>.conf`; `<fp>` is the 16-digit
+`~/.ssh/config.d/sdv-org-cert-via_<signer-name>_<fp>.conf`; `<fp>` is the 16-digit
 SSH CA fingerprint suffix used in certificate filenames. Each signer gets a
 separate file and client configuration. The recommended principal uses aliases
 such as `neoguul-via-gilgamesh_<fp>`; additional principals include their role,
@@ -136,7 +139,7 @@ import asyncio
 from sdv.org.cert.client.config import config
 from sdv.org.cert.client.client import certificate_client
 
-cfg = config.from_toml("~/.sdv_org_cert/config_signed_by_<hostname>_<fp>.toml")
+cfg = config.from_toml("~/.sdv_org_cert/config_signed_by_<signer-name>_<fp>.toml")
 response = asyncio.run(certificate_client(cfg).request_certificate())
 # Optional: request_certificate("admin", validity_sec=600)
 # Or install after validation:
@@ -164,7 +167,7 @@ The command line entry point is `sdv_org_cert_get_certificate`:
 ```sh
 sdv_org_cert_get_certificate
 sdv_org_cert_get_certificate --principal office --validity-sec 3600
-sdv_org_cert_get_certificate --config ~/.sdv_org_cert/config_signed_by_<hostname>_<fp>.toml
+sdv_org_cert_get_certificate --config ~/.sdv_org_cert/config_signed_by_<signer-name>_<fp>.toml
 ```
 
 With no options it uses the default config path and configured default principal

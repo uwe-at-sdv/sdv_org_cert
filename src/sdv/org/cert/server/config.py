@@ -4,7 +4,7 @@ import os, stat, tomllib
 from pathlib import Path
 from dataclasses import dataclass
 from sdv.org.cert.common.validation import (
-	accessor
+	accessor, validate_identifier
 	)
 from sdv.org.cert.common.files import (
 	ensure_regular_files
@@ -124,6 +124,7 @@ class provisioning_config:
 	namespace: str
 	path_to_provisioning_script: str | None = None
 	path_to_ssh_ca_public_key: str | None = None
+	cert_service_hostalias: str | None = None
 
 	@classmethod
 	def from_toml(cls, path_to_toml: str) -> "provisioning_config":
@@ -151,6 +152,8 @@ class provisioning_config:
 			path_to_client_instructions=(a.require_str(paths, "path_to_client_instructions")
 				if "path_to_client_instructions" in paths else None),
 			cert_service_hostname=a.require_str(network, "cert_service_hostname"),
+			cert_service_hostalias=(validate_identifier(network["cert_service_hostalias"])
+				if "cert_service_hostalias" in network else None),
 			port=a.require_int_in_range(network, "port",1,65535),
 			admin_name=a.require_str(provisioning, "admin_name"),
 			admin_email=a.require_str(provisioning, "admin_email"),

@@ -22,6 +22,8 @@ path_to_client_instructions = "/etc/sdv/org/cert/client_instructions"
 host = "127.0.0.1"
 # Client-facing name, used by provisioning rather than by the server listener.
 cert_service_hostname = "cert.example.org"
+# Optional short name for generated paths and SSH aliases.
+# cert_service_hostalias = "neoguul"
 port = 31820
 max_length_of_request = 8192
 max_clock_skew_sec = 30

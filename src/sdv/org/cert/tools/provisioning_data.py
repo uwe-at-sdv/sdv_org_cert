@@ -44,6 +44,7 @@ class provisioning_snapshot:
 	format_version: int
 	generated_at: str
 	cert_service_hostname: str
+	cert_service_hostalias: str | None
 	cert_service_port: int
 	ssh_ca_fingerprint_prefix: str
 	namespace: str
@@ -126,6 +127,7 @@ def build_provisioning_snapshot(
 		format_version=1,
 		generated_at=generated_at.isoformat(timespec='seconds'),
 		cert_service_hostname=cfg.cert_service_hostname,
+		cert_service_hostalias=cfg.cert_service_hostalias,
 		cert_service_port=cfg.port,
 		ssh_ca_fingerprint_prefix=ssh_ca_fingerprint[:16],
 		namespace=cfg.namespace,

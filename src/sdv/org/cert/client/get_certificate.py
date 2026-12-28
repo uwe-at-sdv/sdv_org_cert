@@ -38,8 +38,11 @@ def main(argv: list[str] | None = None) -> int:
 		principal = cfg.default_principal if args.principal is None else args.principal
 		client = certificate_client(cfg)
 		path = asyncio.run(client.fetch_certificate(principal, validity_sec=args.validity_sec))
-	except (error_base, OSError, ValueError, TimeoutError) as exc:
-		print_error(f'Certificate retrieval failed: {str(exc.__class__.__name__)}\n{exc}')
+	except (TimeoutError, ) as exc:
+		print_error(f'Certificate retrieval failed: {str(exc.__class__.__name__)}')
+		return 1
+	except (error_base, OSError, ValueError) as exc:
+		print_error(f'Certificate retrieval failed: {str(exc.__class__.__name__)},\n{exc}')
 		return 1
 	print_info(f'Installed certificate for principal {csi_value(principal)}: {csi_path(str(path))}')
 	return 0

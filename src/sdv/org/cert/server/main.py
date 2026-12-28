@@ -125,7 +125,8 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		rsp = response_certificate(
 			certificate="",
 			status=status.ERROR,
-			details=str(e) if get_config().debug else "undisclosed"
+# We need to know the exception class name for debugging.
+			details=(f"server.main.handle_client: {str(e.__class__.__name__)}, {str(e)}" if get_config().debug else "undisclosed")
 			)
 # Build header
 		hdr = binary_header.create("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
