@@ -18,6 +18,9 @@ path_to_trusted_ca_certificate = "/etc/sdv/org/cert/root-ca.crt"
 # Optional override; omit to use the packaged client instructions.
 path_to_client_instructions = "/etc/sdv/org/cert/client_instructions"
 
+# Optional instructions printed before each new key pair is generated.
+# path_to_client_instructions_keygen = "/etc/sdv/org/cert/client_instructions_keygen"
+
 [network]
 host = "127.0.0.1"
 # Client-facing name, used by provisioning rather than by the server listener.

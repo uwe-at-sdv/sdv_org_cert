@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator, ValidationError
 from sdv.org.cert.client.config import config
 from sdv.org.cert.common.exceptions import error_base
 from sdv.org.cert.common.protocol import (
+	DEFAULT_NETWORK_TIMEOUT_SEC, DEFAULT_SIGNING_TIMEOUT_SEC,
 	MAX_REQUEST_FRAME_LENGTH, MAX_SIGNATURE_LENGTH,
 	binary_header, decode_json, request_gen_certificate, response_certificate,
 	schema_response_certificate_by_major_version,
@@ -40,7 +41,8 @@ class error_client(error_base):
 
 class certificate_client:
 	def __init__(self, cfg: config, *, ssh_keygen: str = 'ssh-keygen',
-				 timeout_sec: float = 30, signing_timeout_sec: float = 120) -> None:
+				 timeout_sec: float = DEFAULT_NETWORK_TIMEOUT_SEC,
+				 signing_timeout_sec: float = DEFAULT_SIGNING_TIMEOUT_SEC) -> None:
 		if any(not math.isfinite(value) or value <= 0 for value in (timeout_sec, signing_timeout_sec)):
 			raise ValueError('Client timeouts must be finite and positive')
 		# Revalidate and detach mutable mappings from the caller's object.
@@ -257,6 +259,5 @@ class certificate_client:
 								validity_sec: int | None = None) -> Path:
 		"""Request, verify and atomically install the selected principal certificate."""
 		selected = self.config.default_principal if principal is None else principal
-# Hardcoded timeout, maybe make it a clientside config.
-		response = await asyncio.wait_for(self.request_certificate(selected, validity_sec=validity_sec),timeout=5)
+		response = await self.request_certificate(selected, validity_sec=validity_sec)
 		return self.install_certificate(response.certificate, selected)

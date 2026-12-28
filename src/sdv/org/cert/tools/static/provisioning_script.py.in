@@ -68,6 +68,7 @@ class ProvisioningData(TypedDict):
 	accounts: dict[str, ProvisioningAccount]
 	trusted_ca_certificate: str
 	client_instructions: str
+	client_instructions_keygen: str
 	client_config_comments: dict[str, str]
 
 
@@ -279,6 +280,12 @@ def host_pattern_matches(patterns: list[str], alias: str) -> bool:
 			and not any(fnmatch.fnmatchcase(alias, pattern) for pattern in negative))
 
 
+def ssh_config_words(line: str) -> list[str]:
+	# OpenSSH allows one '=' between the keyword and its arguments.
+	line = re.sub(r'^(\s*[A-Za-z]+)\s*=\s*', r'\1 ', line)
+	return shlex.split(line, comments=True, posix=True)
+
+
 def check_ssh_alias_conflicts(install: Installation, targets: list[SshTarget], account: str,
 							  managed_path: Path) -> None:
 	"""Reject existing matching directives that would select different credentials."""
@@ -302,7 +309,7 @@ def check_ssh_alias_conflicts(install: Installation, targets: list[SshTarget], a
 		patterns: list[str] | None = None
 		for line_number, line in enumerate(lines, start=1):
 			try:
-				words = shlex.split(line, comments=True, posix=True)
+				words = ssh_config_words(line)
 			except ValueError as exc:
 				raise SetupError(f'Cannot parse SSH config {path}:{line_number}: {exc}') from exc
 			if not words:
@@ -333,10 +340,39 @@ def check_ssh_alias_conflicts(install: Installation, targets: list[SshTarget], a
 						f'is {value!r}, provisioning needs {wanted!r}')
 
 
+def check_effective_config(targets: list[SshTarget], account: str, config: Path | None = None) -> None:
+	"""Ask OpenSSH for every effective credential, including those from nested Includes."""
+	for target in targets:
+		command = ['ssh', '-G']
+		if config is not None:
+			command.extend(['-F', str(config)])
+		command.append(target['alias'])
+		try:
+			result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+		except subprocess.TimeoutExpired as exc:
+			raise SetupError(f'SSH config evaluation timed out for {target["alias"]}') from exc
+		if result.returncode:
+			raise SetupError(f'Cannot evaluate SSH config for {target["alias"]}: {result.stderr.strip()}')
+		expected = {
+			'hostname': target['hostname'], 'user': account, 'port': str(target['port']),
+			'identitiesonly': 'yes', 'identityfile': target['identity_file'],
+			'certificatefile': target['certificate_file'],
+		}
+		actual: dict[str, list[str]] = {}
+		for line in result.stdout.splitlines():
+			key, _, value = line.partition(' ')
+			if key in expected:
+				actual.setdefault(key, []).append(value)
+		for key, wanted in expected.items():
+			if actual.get(key) != [wanted]:
+				raise SetupError(f'SSH config conflict for {target["alias"]}: {key} '
+								 f'is {actual.get(key, [])!r}, expected {[wanted]!r}')
+
+
 def config_include_covers(line: str, target: Path, ssh_dir: Path) -> tuple[bool, bool]:
 	"""Return (matches target, is an exact single-file Include)."""
 	try:
-		words = shlex.split(line, comments=True, posix=True)
+		words = ssh_config_words(line)
 	except ValueError:
 		return False, False
 	if not words or words[0].lower() != 'include':
@@ -351,10 +387,10 @@ def config_include_covers(line: str, target: Path, ssh_dir: Path) -> tuple[bool,
 			matched = True
 			if candidate_pattern != str(target):
 				exact = False
-	return matched, exact
+	return matched, matched and exact
 
 
-def plan_global_include(install: Installation, managed_path: Path) -> None:
+def plan_global_include(install: Installation, managed_path: Path) -> bytes:
 	config_path = install.ssh / 'config'
 	include_line = f'Include ~/.ssh/config.d/{managed_path.name}\n'.encode('utf-8')
 	content = read_file(config_path)
@@ -370,7 +406,7 @@ def plan_global_include(install: Installation, managed_path: Path) -> None:
 		nested_match = False
 		for line in text.splitlines():
 			try:
-				words = shlex.split(line, comments=True, posix=True)
+				words = ssh_config_words(line)
 			except ValueError as exc:
 				raise SetupError(f'Cannot parse SSH config {config_path}: {exc}') from exc
 			if not words:
@@ -400,6 +436,7 @@ def plan_global_include(install: Installation, managed_path: Path) -> None:
 		else:
 			updated = include_line + b'\n' + content
 	install.file(config_path, updated, replace=True)
+	return updated
 
 
 class Installation:
@@ -409,6 +446,9 @@ class Installation:
 		self.config_dir = self.ssh / 'config.d'
 		self.client = home / '.sdv_org_cert'
 		self.dry_run = dry_run
+		self.targets: list[SshTarget] = []
+		self.account = ''
+		self.keygen_instructions = ''
 		self.actions: list[Action] = []
 		self.completed: list[tuple[str, Path]] = []
 		self.unchanged: list[Path] = []
@@ -509,6 +549,8 @@ class Installation:
 		# leave a half-generated key at the destination. No implicit -N ''.
 		with tempfile.TemporaryDirectory(prefix='.sdv-cert-key-', dir=self.ssh) as temporary:
 			key = Path(temporary) / 'key'
+			if self.keygen_instructions:
+				print(self.keygen_instructions.rstrip('\n'), flush=True)
 			result = subprocess.run([keygen, '-t', 'ed25519', '-f', str(key), '-C', path.name])
 			if result.returncode:
 				raise SetupError(f'Key generation cancelled or failed: {path}')
@@ -526,7 +568,7 @@ class Installation:
 				path.mkdir(mode=0o700)
 				self.completed.append(('Created directory', path))
 			elif action[0] == 'permissions':
-				self.check_unchanged(path, directory=path in (self.ssh, self.client))
+				self.check_unchanged(path, directory=path in (self.ssh, self.config_dir, self.client))
 				os.chmod(path, action[2], follow_symlinks=False)
 				self.completed.append((f'Modified permissions to {action[2]:04o}', path))
 			elif action[0] == 'file':
@@ -560,7 +602,7 @@ class Installation:
 			print_note(f'* {path}')
 
 
-def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str]:
+def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str, str]:
 	if os.getuid() == 0 or os.environ.get('SUDO_USER'):
 		raise SetupError('Run provisioning as the target user, without sudo/root')
 	install.guard_directories()
@@ -673,18 +715,37 @@ def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str]
 
 	targets = build_ssh_targets(account, device, installed_principals)
 	check_ssh_alias_conflicts(install, targets, account, ssh_config_path)
-	install.file(ssh_config_path, render_ssh_config(targets, account), replace=True)
-	plan_global_include(install, ssh_config_path)
+	snippet = render_ssh_config(targets, account)
+	install.file(ssh_config_path, snippet, replace=True)
+	config = plan_global_include(install, ssh_config_path)
+	# Replace the planned include in a private preview. Other Includes are
+	# resolved by OpenSSH using its usual user configuration search path.
+	with tempfile.TemporaryDirectory(prefix='sdv-ssh-preview-') as tmp:
+		preview = Path(tmp) / 'config'
+		fragment = Path(tmp) / 'signer.conf'
+		fragment.write_bytes(snippet)
+		fragment.chmod(0o600)
+		lines = config.decode('utf-8').splitlines()
+		for index, line in enumerate(lines):
+			if config_include_covers(line, ssh_config_path, install.ssh)[1]:
+				lines[index] = 'Include ' + ssh_config_value(str(fragment))
+		preview.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+		check_effective_config(targets, account, preview)
+	install.targets = targets
+	install.account = account
 	if not install.dry_run and any(kind == 'key' for kind, _, _ in install.actions) and not sys.stdin.isatty():
 		raise SetupError('New keys require an interactive terminal for the ssh-keygen passphrase prompt')
 	values = {':USERDIR:': str(install.home.parent), ':USER:': account, ':HOST:': device,
 			  ':KEYTYPE:': 'ed25519', ':AUTH_PUBLIC_KEY:': str(auth) + '.pub', ':HOME:': str(install.home)}
-	instructions = re.sub('|'.join(re.escape(key) for key in values),
-						  lambda match: values[match.group()], provisioning_data['client_instructions'])
+	def expand_local(text: str) -> str:
+		return re.sub('|'.join(re.escape(key) for key in values), lambda match: values[match.group()], text)
+
+	instructions = expand_local(provisioning_data['client_instructions'])
+	install.keygen_instructions = expand_local(provisioning_data.get('client_instructions_keygen', ''))
 	command = ['sdv_org_cert_get_certificate', '--config', str(client_config_path)]
 	if args.principal:
 		command.extend(['--principal', principal])
-	return auth, instructions + '\n\nTo request your certificate, run:\n' + shlex.join(command)
+	return auth, instructions, shlex.join(command)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -698,9 +759,10 @@ def main(argv: list[str] | None = None) -> int:
 	instructions: str | None = None
 	success = False
 	try:
-		auth, instructions = prepare(args, install)
+		auth, instructions, command = prepare(args, install)
 		if not args.dry_run:
 			install.apply()
+			check_effective_config(install.targets, install.account)
 			success = True
 		return 0
 	except (OSError, ValueError, SetupError, KeyboardInterrupt) as exc:
@@ -711,6 +773,7 @@ def main(argv: list[str] | None = None) -> int:
 		# Show instructions last, but only after successful installation.
 		if success and instructions is not None:
 			print(instructions, flush=True)
+			print_info("To request your certificate, run:\n" + command)
 
 
 if __name__ == '__main__':

@@ -53,6 +53,7 @@ class provisioning_snapshot:
 	admin_email: str
 	accounts: dict[str, provisioning_account]
 	client_instructions: str
+	client_instructions_keygen: str
 	client_config_comments: dict[str, str]
 
 	def to_json(self) -> str:
@@ -70,6 +71,7 @@ def build_provisioning_snapshot(
 	*,
 	generated_at: datetime,
 	ssh_ca_public_key: str,
+	client_instructions_keygen: str = "",
 ) -> provisioning_snapshot:
 	"""Build a deterministic snapshot; callers load files and provide the clock."""
 	if generated_at.utcoffset() is None:
@@ -136,5 +138,6 @@ def build_provisioning_snapshot(
 		admin_email=cfg.admin_email,
 		accounts=accounts,
 		client_instructions=client_instructions,
+		client_instructions_keygen=client_instructions_keygen,
 		client_config_comments=dict(client_config_comments),
 	)

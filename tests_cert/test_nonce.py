@@ -56,11 +56,11 @@ os._exit(0)
 def test_full_cache_keeps_live_entries(cache_factory, clock):
 	cache = cache_factory(max_entries=1)
 	assert cache.check_and_store(b"first", 1000)
-	with pytest.raises(nonce.nonce_cache_full):
+	with pytest.raises(nonce.error_nonce_cache_full):
 		cache.check_and_store(b"second", 1000)
 	assert not cache.check_and_store(b"first", 1000)
 	clock[0] = 1030  # Inclusive boundary: the first nonce still protects a valid request.
-	with pytest.raises(nonce.nonce_cache_full):
+	with pytest.raises(nonce.error_nonce_cache_full):
 		cache.check_and_store(b"second", 1030)
 	clock[0] = 1031
 	assert cache.check_and_store(b"second", 1031)
@@ -149,7 +149,7 @@ def test_parallel_capacity_is_not_exceeded(cache_factory, clock):
 	def reserve(i):
 		try:
 			return caches[i % 2].check_and_store(str(i).encode(), 1000)
-		except nonce.nonce_cache_full:
+		except nonce.error_nonce_cache_full:
 			return False
 	with ThreadPoolExecutor(max_workers=8) as executor:
 		assert sum(executor.map(reserve, range(16))) == 3
@@ -170,3 +170,13 @@ def test_symlink_database_rejected(tmp_path):
 	link.symlink_to(actual)
 	with pytest.raises(ValueError, match="symlink"):
 		nonce.nonce_cache(str(link))
+
+
+def test_interactive_signing_window(cache_factory, clock):
+	cache = cache_factory(request_delay_sec=150)
+	assert cache.is_timestamp_valid(820)
+	assert cache.check_and_store(b"slow", 820)
+	assert not cache.check_and_store(b"slow", 820)
+	for timestamp in (819, 1031):
+		assert not cache.is_timestamp_valid(timestamp)
+		assert not cache.check_and_store(b"outside", timestamp)

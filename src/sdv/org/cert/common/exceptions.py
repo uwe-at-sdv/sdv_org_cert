@@ -116,11 +116,9 @@ class error_integer_out_of_bounds(error_base):
 		return f"{self._name} out of bounds. Expect range {self._a} to {self._b}."
 
 class error_timestamp_out_of_bounds(error_base):
-	def __init__(self,max_clock_skew_sec: float, now: float):
-		self._skew = max_clock_skew_sec
-		self._now = now
-	def __str__(self) -> str:
-		return f"Timestamp out of bounds. Server has time {self._now} right now. Please check client time, maximimum allowed skew is {self._skew} seconds."
+	def __init__(self, max_clock_skew_sec: float, now: float, max_request_age_sec: float):
+		super().__init__(f"Request timestamp outside the accepted window at server time {now}. "
+			f"Maximum age is {max_request_age_sec} seconds, maximum future skew is {max_clock_skew_sec} seconds.")
 
 class error_bad_magic_string(error_base):
 	def __init__(self,exp: Tuple[str], got: str):

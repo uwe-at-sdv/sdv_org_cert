@@ -125,6 +125,7 @@ class provisioning_config:
 	path_to_provisioning_script: str | None = None
 	path_to_ssh_ca_public_key: str | None = None
 	cert_service_hostalias: str | None = None
+	path_to_client_instructions_keygen: str | None = None
 
 	@classmethod
 	def from_toml(cls, path_to_toml: str) -> "provisioning_config":
@@ -151,6 +152,8 @@ class provisioning_config:
 			path_to_hosts=a.require_str(paths, "path_to_hosts"),
 			path_to_client_instructions=(a.require_str(paths, "path_to_client_instructions")
 				if "path_to_client_instructions" in paths else None),
+			path_to_client_instructions_keygen=(a.require_str(paths, "path_to_client_instructions_keygen")
+				if "path_to_client_instructions_keygen" in paths else None),
 			cert_service_hostname=a.require_str(network, "cert_service_hostname"),
 			cert_service_hostalias=(validate_identifier(network["cert_service_hostalias"])
 				if "cert_service_hostalias" in network else None),
@@ -169,6 +172,8 @@ class provisioning_config:
 			ensure_regular_files((self.path_to_ssh_ca_public_key,))
 		if self.path_to_client_instructions is not None:
 			ensure_regular_files((self.path_to_client_instructions,))
+		if self.path_to_client_instructions_keygen is not None:
+			ensure_regular_files((self.path_to_client_instructions_keygen,))
 
 
 DEFAULT_CONFIG_PATH = "/etc/sdv/org/cert/config.toml"

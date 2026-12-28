@@ -48,6 +48,8 @@ def decode_json(data: bytes) -> Any:
 # Signature bytes and the complete frame have separate hard ceilings.
 # max_length_of_request remains the configurable payload limit.
 MAX_SIGNATURE_LENGTH = 8192
+DEFAULT_SIGNING_TIMEOUT_SEC = 120
+DEFAULT_NETWORK_TIMEOUT_SEC = 30
 MAX_REQUEST_FRAME_LENGTH = 65536
 
 

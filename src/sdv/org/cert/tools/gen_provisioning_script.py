@@ -65,9 +65,10 @@ def load_snapshot(
 	if cfg.path_to_ssh_ca_public_key is None:
 		raise ValueError('path_to_ssh_ca_public_key or path_to_ssh_ca is required for certificate naming')
 	ssh_ca_public_key = Path(cfg.path_to_ssh_ca_public_key).read_text(encoding='utf-8')
-	instructions = (Path(cfg.path_to_client_instructions).read_text(encoding='utf-8')
-					if cfg.path_to_client_instructions is not None
-					else read_resource('client_instructions'))
+	def instructions(path: str | None, resource: str) -> str:
+		text = Path(path).read_text(encoding='utf-8') if path is not None else read_resource(resource)
+		return expand_admin_instructions(text, cfg.admin_name, cfg.admin_email)
+
 
 	log(f"parsing {csi_path(cfg.path_to_profiles)}")
 	profiles = profile_config.from_toml(cfg.path_to_profiles)
@@ -78,7 +79,8 @@ def load_snapshot(
 	return build_provisioning_snapshot(
 		cfg, profiles, hosts,
 		trusted_ca_certificate,
-		expand_admin_instructions(instructions, cfg.admin_name, cfg.admin_email),
+		instructions(cfg.path_to_client_instructions, 'client_instructions'),
+		client_instructions_keygen=instructions(cfg.path_to_client_instructions_keygen, 'client_instructions_keygen'),
 		generated_at=datetime.now().astimezone(),
 		ssh_ca_public_key=ssh_ca_public_key,
 	)

@@ -58,6 +58,19 @@ def script(tmp_path, monkeypatch, ca):
     # Production code must pass no -N option and leave the choice to the user.
     real_run = subprocess.run
     def run(command, **kwargs):
+        # OpenSSH expands ~ from passwd, even when pytest overrides HOME.
+        if command[:2] == ['ssh', '-G']:
+            command = list(command)
+            if '-F' in command:
+                index = command.index('-F') + 1
+                source = Path(command[index])
+            else:
+                index = 3
+                source = home / '.ssh/config'
+                command[2:2] = ['-F', str(source)]
+            isolated = tmp_path / 'effective-ssh-config'
+            isolated.write_text(source.read_text().replace('~/.ssh/', str(home / '.ssh') + '/'))
+            command[index] = str(isolated)
         if '-t' in command:
             assert '-N' not in command
             return real_run([*command, '-N', ''], **kwargs)
@@ -147,6 +160,29 @@ def test_first_run_and_idempotent_repeat(script, capsys):
     assert 'Unchanged:' in result.out
 
 
+def test_keygen_instructions_precede_each_new_key(script, monkeypatch, capsys):
+    module, _ = script
+    module.provisioning_data['client_instructions_keygen'] = 'Passphrase for :USER: on :HOST:'
+    message = 'Passphrase for alice on notebook'
+    run = module.subprocess.run
+    prompts = []
+
+    def observe(command, **kwargs):
+        if '-t' in command:
+            assert message in capsys.readouterr().out
+            prompts.append(command)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(module.subprocess, 'run', observe)
+    assert module.main(args('--dry-run')) == 0
+    assert message not in capsys.readouterr().out
+    assert module.main(args()) == 0
+    assert len(prompts) == 2
+    assert module.main(args()) == 0
+    assert message not in capsys.readouterr().out
+    assert len(prompts) == 2
+
+
 def test_dry_run_writes_nothing(script, capsys):
     module, home = script
     assert module.main(args('--dry-run')) == 0
@@ -198,7 +234,8 @@ def test_unattended_key_generation_refused(script, monkeypatch):
 def test_cancelled_key_generation_reports_partial_state_and_can_resume(script, monkeypatch, capsys):
     module, home = script
     run = module.subprocess.run
-    monkeypatch.setattr(module.subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0], 1))
+    monkeypatch.setattr(module.subprocess, 'run', lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1)
+                        if '-t' in cmd else run(cmd, **kw))
     assert module.main(args()) == 1
     assert (home / '.sdv_org_cert/provisioning-state.json').exists()
     # P5 precreates the SSH config directory as part of the planned layout,
@@ -366,8 +403,11 @@ def test_service_hostnames_keep_separate_ca_files_and_saved_configs(script):
 
 def test_interruption_reports_completed_changes(script, monkeypatch, capsys):
     module, home = script
-    def interrupt(*args, **kwargs):
-        raise KeyboardInterrupt()
+    run = module.subprocess.run
+    def interrupt(cmd, **kwargs):
+        if '-t' in cmd:
+            raise KeyboardInterrupt()
+        return run(cmd, **kwargs)
     monkeypatch.setattr(module.subprocess, 'run', interrupt)
     assert module.main(args()) == 1
     result = capsys.readouterr()
@@ -437,6 +477,30 @@ def test_ssh_alias_conflict_is_reported_before_writes(script, config_text, capsy
     assert not (ssh / 'config.d').exists()
     assert not (home / '.sdv_org_cert').exists()
     assert 'SSH config conflict' in capsys.readouterr().err
+
+
+def test_nested_include_adds_identity(script, capsys):
+    module, home = script
+    ssh = home / '.ssh'
+    ssh.mkdir(mode=0o700)
+    nested = home / 'extra-options'
+    nested.write_text('Host *\n IdentityFile=~/.ssh/unexpected\n')
+    nested.chmod(0o600)
+    (ssh / 'config').write_text(f'Include "{nested}"\n')
+    (ssh / "config").chmod(0o600)
+    assert module.main(args('--dry-run')) == 1
+    assert 'identityfile' in capsys.readouterr().err
+    assert not (home / '.sdv_org_cert').exists()
+
+
+def test_existing_config_directory_permissions(script):
+    module, home = script
+    directory = home / '.ssh/config.d'
+    (home / '.ssh').mkdir(mode=0o700)
+    directory.mkdir()
+    directory.chmod(0o755)
+    assert module.main(args()) == 0
+    assert directory.stat().st_mode & 0o777 == 0o700
 
 
 def test_include_inside_host_block_is_rejected(script, capsys):

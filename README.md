@@ -46,7 +46,9 @@ on failure. The parent directory must already exist. Run the result with Python.
 
 The generator shares `[cert].namespace` with the server. It loads its template
 and default instructions from package resources; optional
-`paths.path_to_client_instructions` selects a custom UTF-8 instruction file.
+`paths.path_to_client_instructions` selects a custom UTF-8 instruction file. Set
+`paths.path_to_client_instructions_keygen` to customize the text shown before
+each new key pair’s passphrase prompt. Both files support the same placeholders.
 `:ADMIN_NAME:` and `:ADMIN_EMAIL:` are expanded during generation, while local
 placeholders such as `:USERDIR:` remain for the later client installation step.
 Run the generated script as the target user, without sudo:

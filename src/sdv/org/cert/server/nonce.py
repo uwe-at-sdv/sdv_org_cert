@@ -20,10 +20,13 @@ class error_nonce_cache_full(RuntimeError):
 
 
 class nonce_cache:
-	def __init__(self, path_to_nonce_cache: str, max_clock_skew_sec: int = 30, max_entries: int = 100000):
+	def __init__(self, path_to_nonce_cache: str, max_clock_skew_sec: int = 30, max_entries: int = 100000,
+				 *, request_delay_sec: int = 0):
 # Validieren
 		if type(max_clock_skew_sec) is not int or max_clock_skew_sec < 0:
 			raise ValueError("max_clock_skew_sec must be a nonnegative integer")
+		if type(request_delay_sec) is not int or request_delay_sec < 0:
+			raise ValueError("request_delay_sec must be a nonnegative integer")
 		if type(max_entries) is not int or max_entries < 1:
 			raise ValueError("max_entries must be a positive integer")
 		path = Path(path_to_nonce_cache)
@@ -43,6 +46,7 @@ class nonce_cache:
 			os.close(fd)
 			new_database = True
 		self.max_clock_skew_sec = max_clock_skew_sec
+		self.max_request_age_sec = max_clock_skew_sec + request_delay_sec
 		self.max_entries = max_entries
 		self._lock = threading.Lock()
 		self._closed = False
@@ -91,18 +95,21 @@ class nonce_cache:
 
 	def is_timestamp_valid(self, req_timestamp: int) -> bool:
 		"""Billiger Vorabcheck; die verbindliche Pruefung folgt in der Transaktion."""
-		return abs(time.time() - req_timestamp) <= self.max_clock_skew_sec
+		return self._within_window(req_timestamp, time.time())
+
+	def _within_window(self, timestamp: int, now: float) -> bool:
+		return now - self.max_request_age_sec <= timestamp <= now + self.max_clock_skew_sec
 
 	def check_and_store(self, nonce: bytes, req_timestamp: int) -> bool:
 		with self._transaction() as db:
 # Erst NACH Erhalt der Sperre die Zeit lesen: Sperrwartezeit mitzaehlen.
 			now = time.time()
-			if abs(now - req_timestamp) > self.max_clock_skew_sec:
+			if not self._within_window(req_timestamp, now):
 				return False
 # Diese Grenze darf nie sinken, auch nicht bei Uhrkorrektur, Neustart
 # oder einer spaeter vergroesserten Clock-Skew-Konfiguration.
 			floor = max(db.execute("SELECT min_timestamp FROM state WHERE id=1").fetchone()[0],
-				now - self.max_clock_skew_sec)
+				now - self.max_request_age_sec)
 			db.execute("UPDATE state SET min_timestamp=? WHERE id=1", (floor,))
 # Strikt '<': am Rand des inklusiven Annahmefensters noch aufbewahren.
 # Loeschung und Grenze werden zusammen committed. Alte Requests koennen

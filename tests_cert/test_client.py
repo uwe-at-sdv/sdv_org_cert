@@ -179,6 +179,20 @@ def test_bad_responses_close_transport(credentials, monkeypatch, case):
         assert reads == [binary_header.SIZE]
 
 
+def test_fetch_allows_interactive_delay(credentials, monkeypatch):
+    _, cfg = credentials
+    client = certificate_client(cfg)
+
+    async def delayed_request(*args, **kwargs):
+        await asyncio.sleep(5.1)
+        return response_certificate('certificate', 'OK', '')
+
+    destination = Path('result-cert.pub')
+    monkeypatch.setattr(client, 'request_certificate', delayed_request)
+    monkeypatch.setattr(client, 'install_certificate', lambda cert, principal: destination)
+    assert asyncio.run(client.fetch_certificate()) == destination
+
+
 def test_signing_failure_prevents_connection(credentials, monkeypatch):
     _, cfg = credentials
     async def fail_connect(**kwargs):
@@ -274,13 +288,13 @@ def test_signing_timeout_or_cancellation_stops_process(credentials, monkeypatch,
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
     async def run():
         if cancel:
-            task = asyncio.create_task(client._sign(b'test'))
+            task = asyncio.create_task(client.sign_request(b'test'))
             await asyncio.sleep(0)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
         else:
             with pytest.raises(TimeoutError):
-                await client._sign(b'test')
+                await client.sign_request(b'test')
     asyncio.run(run())
     assert process.killed and process.waited

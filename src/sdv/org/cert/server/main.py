@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 from sdv.org.cert.common.protocol import (
+	DEFAULT_NETWORK_TIMEOUT_SEC, DEFAULT_SIGNING_TIMEOUT_SEC,
 	binary_header,
 	MAX_SIGNATURE_LENGTH,
 	MAX_REQUEST_FRAME_LENGTH,
@@ -46,7 +47,8 @@ from typing import (
 the_nonce_cache: nonce_cache | None = None
 def build_nonce_cache() -> None:
 	global the_nonce_cache
-	the_nonce_cache = nonce_cache(get_config().path_to_nonce_cache, max_clock_skew_sec=get_config().max_clock_skew_sec)
+	the_nonce_cache = nonce_cache(get_config().path_to_nonce_cache, max_clock_skew_sec=get_config().max_clock_skew_sec,
+		request_delay_sec=DEFAULT_SIGNING_TIMEOUT_SEC + DEFAULT_NETWORK_TIMEOUT_SEC)
 def get_nonce_cache() -> nonce_cache:
 	assert the_nonce_cache is not None
 	return the_nonce_cache
@@ -90,8 +92,9 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 		req.validate()
 		sig_bytes = await reader.readexactly(hdr.sig_length)
 # iii. Check timestamp
-		if not get_nonce_cache().is_timestamp_valid(hdr.timestamp):
-			raise error_timestamp_out_of_bounds(get_nonce_cache().max_clock_skew_sec,time.time())
+		cache = get_nonce_cache()
+		if not cache.is_timestamp_valid(hdr.timestamp):
+			raise error_timestamp_out_of_bounds(cache.max_clock_skew_sec, time.time(), cache.max_request_age_sec)
 
 # iv. Verify signature for header with sig_length 0.
 		hdr = dataclasses.replace(hdr, sig_length=0)
