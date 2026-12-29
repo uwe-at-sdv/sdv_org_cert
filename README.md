@@ -181,6 +181,7 @@ The command line entry point is `sdv_org_cert_get_certificate`:
 
 ```sh
 sdv_org_cert_get_certificate
+sdv_org_cert_get_certificate --signer neoguul
 sdv_org_cert_get_certificate --principal office --validity-sec 3600
 sdv_org_cert_get_certificate --config ~/.sdv_org_cert/config_signed_by_<signer-name>_<fp>.toml
 ```
