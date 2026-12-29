@@ -104,7 +104,7 @@ def ssh_config_path(home, hostname='cert.example.org', fingerprint='0123456789ab
 
 
 def host_alias(symbol='neoguul', hostname='cert.example.org', fingerprint='0123456789abcdef'):
-    return f'{symbol}-via-{signer_id(hostname, fingerprint)}'
+    return symbol
 
 
 def test_first_run_and_idempotent_repeat(script, capsys):
@@ -382,6 +382,8 @@ def test_service_hostnames_keep_separate_ca_files_and_saved_configs(script):
     first_ssh_config = ssh_config_path(home)
 
     module.provisioning_data['cert_service_hostname'] = 'cert.neoguul.example.org'
+    for role in module.provisioning_data['accounts']['alice']['roles'].values():
+        role['hosts'] = {'gilgamesh': {'hostname': 'host2.example.org', 'port': 22}}
     assert module.main(args()) == 0
 
     second_ca = ca_path(home, 'cert.neoguul.example.org')
@@ -398,7 +400,7 @@ def test_service_hostnames_keep_separate_ca_files_and_saved_configs(script):
     assert f'Include ~/.ssh/config.d/{first_ssh_config.name}\n' in ssh_config
     assert f'Include ~/.ssh/config.d/{second_ssh_config.name}\n' in ssh_config
     assert f'Host {host_alias()}\n' in first_ssh_config.read_text()
-    assert f'Host {host_alias("neoguul", "cert.neoguul.example.org")}\n' in second_ssh_config.read_text()
+    assert 'Host gilgamesh\n' in second_ssh_config.read_text()
 
 
 def test_interruption_reports_completed_changes(script, monkeypatch, capsys):
@@ -462,7 +464,7 @@ def test_manual_config_is_never_overwritten(script):
 
 
 @pytest.mark.parametrize('config_text', [
-    f'Host {host_alias()}\n    User mallory\n',
+    'Host neoguul\n    User mallory\n',
     'Host *\n    IdentityFile ~/.ssh/other-key\n',
 ])
 def test_ssh_alias_conflict_is_reported_before_writes(script, config_text, capsys):
