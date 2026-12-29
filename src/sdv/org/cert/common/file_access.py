@@ -24,12 +24,16 @@ def checked_directory(path: Path) -> Iterator[CheckedDirectory]:
 	path = path.absolute()
 	if '..' in path.parts:
 		raise ValueError(f'Unexpected parent component: {path}')
-	user = DirectoryPolicy(os.geteuid(), os.getegid())
+# directory policy
+	user = DirectoryPolicy(
+		os.geteuid(),
+		os.getegid(),
+		)
 	with ExitStack() as stack:
 		parts = path.parts[1:]
 		if path.is_relative_to('/tmp') and path != Path('/tmp'):
-			# Only trust a pinned sticky root-owned /tmp as anchor for a
-			# protected child. Never publish directly into the shared directory.
+# Only trust a pinned sticky root-owned /tmp as anchor for a
+# protected child. Never publish directly into the shared directory.
 			fd = os.open('/tmp', os.O_DIRECTORY | os.O_NOFOLLOW)
 			stack.callback(os.close, fd)
 			info = os.fstat(fd)
@@ -69,9 +73,32 @@ def open_input(path: str | Path, *, private: bool = False) -> BinaryIO:
 		return stream
 
 
-def publish(path: Path, data: bytes, *, mode: int = 0o600, replace: bool = False) -> None:
+def publish(
+	path: Path,
+	data: bytes,
+	*,
+	mode: int = 0o600,
+	replace: bool = False,
+	allow_sticky_tmp: bool = False,
+) -> None:
 	try:
-		with checked_directory(path.parent) as directory:
-			write_atomic(directory, path.name, data, mode=mode, replace=replace)
+		if allow_sticky_tmp and path.parent.absolute() == Path('/tmp'):
+			# Public generated files may be placed directly in /tmp. The sticky
+			# bit protects other users' entries; write_atomic still uses a random
+			# temporary name, no-follow directory descriptor and atomic publish.
+			fd = os.open('/tmp', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+			try:
+				info = os.fstat(fd)
+				if info.st_uid != 0 or not info.st_mode & stat.S_ISVTX:
+					raise PermissionError('Expected a root-owned sticky /tmp')
+				with CheckedDirectory(fd) as directory:
+					fd = -1
+					write_atomic(directory, path.name, data, mode=mode, replace=replace)
+			finally:
+				if fd >= 0:
+					os.close(fd)
+		else:
+			with checked_directory(path.parent) as directory:
+				write_atomic(directory, path.name, data, mode=mode, replace=replace)
 	except FilePublishedError as exc:
 		raise OSError(f'{path} was published, but cleanup or directory sync failed') from exc

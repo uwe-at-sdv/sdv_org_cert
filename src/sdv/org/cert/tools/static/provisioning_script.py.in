@@ -549,8 +549,8 @@ class Installation:
 		print_info(f'Creating a new {purpose} key pair:')
 		print_note(f'*  Private key: {path}')
 		print_note(f'*  Public key:  {public}')
-		# Generate away from the final name. Passphrase cancellation must not
-		# leave a half-generated key at the destination. No implicit -N ''.
+# Generate away from the final name. Passphrase cancellation must not
+# leave a half-generated key at the destination. No implicit -N ''.
 		with tempfile.TemporaryDirectory(prefix='.sdv-cert-key-', dir=self.ssh) as temporary:
 			key = Path(temporary) / 'key'
 			if self.keygen_instructions:

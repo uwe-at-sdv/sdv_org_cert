@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from sdv.org.cert.common.file_access import open_input, publish
 
-import argparse
-import re
-import sys
+import sys, os, argparse, re, stat
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
@@ -108,7 +106,10 @@ def write_script(path: Path, script: str, *, force: bool = False) -> None:
 	it does not follow a destination symlink. Permissions stay private (0600).
 	"""
 	compile(script, str(path), 'exec')
-	publish(path, script.encode('utf-8'), replace=force)
+	publish(path, script.encode('utf-8'), replace=force, allow_sticky_tmp=True)
+# [U] Set permissions to at least rrr. There is no secret in the provision script.
+# We allow overwriting by owner for option --force.
+	os.chmod(path, stat.S_IWUSR | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
 
 
 def main(argv: list[str] | None = None) -> int:
