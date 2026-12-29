@@ -5,6 +5,7 @@ from sdv.org.cert.common.file_access import open_input
 
 import asyncio
 import dataclasses
+import errno
 import os
 import math
 from pathlib import Path
@@ -12,6 +13,7 @@ import ssl
 import subprocess
 import tempfile
 
+from sdv.sec.util.sshsig import ExecutionPolicy, SshSigError, sign_data_async
 from jsonschema import Draft202012Validator, ValidationError
 
 from sdv.org.cert.client.config import config
@@ -39,6 +41,17 @@ MAX_RESPONSE_LENGTH = 65536
 
 class error_client(error_base):
 	pass
+
+
+def _has_foreground_terminal() -> bool:
+	# stdin can be redirected while OpenSSH can still prompt on /dev/tty.
+	try:
+		with open('/dev/tty', 'rb', buffering=0) as tty:
+			return os.tcgetpgrp(tty.fileno()) == os.getpgrp()
+	except OSError as exc:
+		if exc.errno in (errno.ENXIO, errno.ENODEV, errno.ENOENT, errno.ENOTTY):
+			return False
+		raise
 
 
 class certificate_client:
@@ -80,27 +93,15 @@ class certificate_client:
 		return request
 
 	async def sign_request(self, data: bytes) -> bytes:
-# Avoid using the key stored in the SSH-agent. Demand loading from file.
-		env = os.environ.copy()
-		env.pop("SSH_AUTH_SOCK", None)
-
+		terminal = _has_foreground_terminal()
+		policy = ExecutionPolicy(self.ssh_keygen, timeout_sec=self.signing_timeout_sec,
+			allow_interaction=terminal, terminal_only=terminal)
 		print_info(f"Signing request with key {csi_path(self.config.path_to_sign_key)}")
-		process = await asyncio.create_subprocess_exec(
-			self.ssh_keygen, '-Y', 'sign', '-f', self.config.path_to_sign_key,
-			'-n', self.config.namespace,
-			stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-			env=env
-			)
 		try:
-			stdout, stderr = await asyncio.wait_for(process.communicate(data), self.signing_timeout_sec)
-			if process.returncode != 0:
-				raise error_client('Request signing failed: ' + stderr.decode('utf-8', errors='replace').strip())
-			return stdout
-		finally:
-			# Cancellation/timeout must not leave a signing process behind.
-			if process.returncode is None:
-				process.kill()
-				await process.wait()
+			return await sign_data_async(data, self.config.path_to_sign_key, self.config.namespace,
+				execution_policy=policy)
+		except SshSigError as exc:
+			raise error_client(f'Request signing failed: {exc}') from exc
 
 	async def _packet(self, request: request_gen_certificate) -> bytes:
 		payload = request.to_bytes()

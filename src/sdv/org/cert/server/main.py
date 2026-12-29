@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sys, asyncio, ssl, json, subprocess, dataclasses, time
+import sys, asyncio, ssl, json, dataclasses, time
 import argparse
 import sqlite3
 from pathlib import Path
@@ -26,9 +26,9 @@ from sdv.org.cert.common.exceptions import (
 	)
 from sdv.org.cert.server.sign import (
 	sign,
-	verify_data,
 	)
 from sdv.sec.util.nonce import NonceStore
+from sdv.sec.util.sshsig import ExecutionPolicy, verify_data
 from sdv.org.cert.server.config import (
 	DEFAULT_CONFIG_PATH,
 	load_config,
@@ -96,14 +96,12 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 
 # iv. Verify signature for header with sig_length 0.
 		hdr = dataclasses.replace(hdr, sig_length=0)
-		ok = False
-		try:
-			ok = await asyncio.to_thread(verify_data,hdr.to_bytes() + req_bytes, sig_bytes, req.account, get_config().namespace)
-		except subprocess.CalledProcessError as e:
-			msg = e.stderr.decode()
-			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", msg if msg else "undisclosed (1)")
-		except Exception as e:
-			raise error_invalid_signature("sdv.org.cert.server.sign.verify_data:", str(e.__class__), str(e))
+		cfg = get_config()
+		ok = await asyncio.to_thread(
+			verify_data, hdr.to_bytes() + req_bytes, sig_bytes, req.account,
+			cfg.path_to_allowed_signers, cfg.namespace,
+			execution_policy=ExecutionPolicy(cfg.path_to_ssh_keygen, timeout_sec=30),
+		)
 		if not ok:
 			raise error_invalid_signature("Invalid signature")
 

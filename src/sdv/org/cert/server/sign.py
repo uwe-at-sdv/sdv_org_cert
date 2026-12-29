@@ -31,35 +31,6 @@ def sign_data(data: bytes, path_to_sig_key: str, namespace: str) -> bytes:
 	result = subprocess.run(cmd,input=data,capture_output=True,check=True)
 	return result.stdout
 
-def verify_data(data: bytes, signature: bytes, account: str, namespace: str) -> bool:
-	with tempfile.TemporaryDirectory(prefix="sdv-org-cert-") as tmp_dir_str:
-		tmp_dir_path = Path(tmp_dir_str)
-		path_to_sig = tmp_dir_path / "signature"
-		path_to_sig.write_bytes(signature)
-		cmd = [
-			get_config().path_to_ssh_keygen,
-			"-v","-Y", "verify",
-			"-f", get_config().path_to_allowed_signers,
-			"-I", account,
-			"-n", namespace,
-			"-s", str(path_to_sig),
-		        ]
-
-		if get_config().debug:
-			print(f"server: invoking {' '.join(cmd)}")
-		try:
-			result = subprocess.run(cmd,input=data,capture_output=True,check=True)
-		except Exception as e:
-			if get_config().debug:
-				print(f"{e}")
-			raise
-
-# In case we get no exception from subprocess:
-		if result.returncode != 0:
-			msg = result.stderr.decode()
-			raise RuntimeError(msg if msg else "undisclosed")
-		return True
-
 # Returns the certificate as string
 def sign(req: request_gen_certificate) -> str:
 	prf = get_profile_config().authorize(req)

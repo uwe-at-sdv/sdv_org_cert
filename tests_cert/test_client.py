@@ -266,35 +266,20 @@ def test_client_imports_no_server_code():
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize('cancel', [False, True])
-def test_signing_timeout_or_cancellation_stops_process(credentials, monkeypatch, cancel):
+@pytest.mark.parametrize('terminal', [True, False])
+def test_signing_policy(credentials, monkeypatch, terminal):
+    from sdv.org.cert.client import client as module
     _, cfg = credentials
-    client = certificate_client(cfg, signing_timeout_sec=0.01)
-    class Process:
-        returncode = None
-        killed = False
-        waited = False
-        async def communicate(self, data):
-            await asyncio.sleep(10)
-        def kill(self):
-            self.killed = True
-            self.returncode = -9
-        async def wait(self):
-            self.waited = True
-            return self.returncode
-    process = Process()
-    async def create(*args, **kwargs):
-        return process
-    monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
-    async def run():
-        if cancel:
-            task = asyncio.create_task(client.sign_request(b'test'))
-            await asyncio.sleep(0)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        else:
-            with pytest.raises(TimeoutError):
-                await client.sign_request(b'test')
-    asyncio.run(run())
-    assert process.killed and process.waited
+    client = certificate_client(cfg, ssh_keygen='/custom/ssh-keygen', signing_timeout_sec=43)
+    monkeypatch.setattr(module, '_has_foreground_terminal', lambda: terminal)
+
+    async def sign(data, key, namespace, *, execution_policy):
+        assert (data, key, namespace) == (b'test', cfg.path_to_sign_key, cfg.namespace)
+        assert execution_policy.ssh_keygen == '/custom/ssh-keygen'
+        assert execution_policy.timeout_sec == 43
+        assert execution_policy.allow_interaction is terminal
+        assert execution_policy.terminal_only is terminal
+        return b'signature'
+
+    monkeypatch.setattr(module, 'sign_data_async', sign)
+    assert asyncio.run(client.sign_request(b'test')) == b'signature'
