@@ -19,6 +19,7 @@ sdv_org_cert_server = "sdv.org.cert.server.main:main"
 sdv_org_cert_get_certificate = "sdv.org.cert.client.get_certificate:main"
 sdv_org_cert_install_service = "sdv.org.cert.server.install_service:main"
 sdv_org_cert_gen_provisioning_script = "sdv.org.cert.tools.gen_provisioning_script:main"
+sdv_org_cert_rollback_provisioning = "sdv.org.cert.tools.rollback_provisioning:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

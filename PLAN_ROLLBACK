@@ -1,0 +1,145 @@
+# Plan: Provisioning kontrolliert zurückrollen
+
+## Ziel
+
+Ein Werkzeug `rollback_provisioning` soll beim Testen und Entwickeln eine
+Provisioning-Installation kontrolliert zurückbauen. Es entfernt nur Dateien
+und Verzeichnisse, die dem ausgewählten Provisioning-Lauf zugeordnet sind.
+
+Das Werkzeug soll nicht ohne bewusste Bestätigung löschen. Der permanente
+Schlüssel ist besonders geschützt und bekommt eine eigene, unmittelbar vor
+seiner Löschung gestellte Rückfrage.
+
+## Geplanter Ablauf
+
+1. Das Werkzeug wird zunächst als normaler User gestartet.
+2. Es ermittelt die passende Installation über genau eine Auswahl:
+   - `--config PATH`: eine konkrete Clientkonfiguration, oder
+   - `--signer NAME`: Suche nach passenden Konfigurationen im
+     `~/.sdv_org_cert`-Verzeichnis.
+3. Bei `--signer` muss genau eine passende Konfiguration gefunden werden.
+   Bei keinem oder mehreren Treffern wird mit einer verständlichen Meldung
+   abgebrochen.
+4. Das Werkzeug erstellt einen Rückbauplan und zeigt ihn vor Änderungen an.
+   Die Anzeige soll die vorhandenen farbigen CSI-Meldungen verwenden und
+   Dateien, Verzeichnisse sowie Berechtigungsänderungen klar aufführen. Die
+   Vorschau hat die Sektionen `Candidates`, `Optional` und `Retain`.
+5. Vor der ersten Bestätigung erscheint die Warnung:
+   “User: proceed only if the administrator is reachable. Administrator: keep
+   an SSH connection open so you can add the new key to allowed_signers after
+   reprovisioning.”
+   Danach fragt das Werkzeug, ob der angezeigte Rückbau ausgeführt werden
+   soll.
+   - `n`: ohne Änderungen beenden.
+   - `y`: `sudo`-Autorisierung anfordern und mit dem Rückbau fortfahren.
+6. Unmittelbar vor dem Löschen des permanenten Schlüssels wird separat gefragt:
+   „Permanenten Key löschen?“
+   - `y`: permanenten privaten und öffentlichen Schlüssel löschen.
+   - `n`: Schlüssel erhalten und mit dem übrigen Rückbau fortfahren.
+
+## Sicherheits- und Verhaltensregeln
+
+- Die Vorschau läuft als normaler User. Nach der ersten Bestätigung fordert
+  `sudo -v` eine bewusste Autorisierung an; danach läuft der Prozess weiter als
+  ursprünglicher User. Root führt keine Dateioperationen aus.
+- Nach der sudo-Autorisierung wird der gesamte Plan neu berechnet. Hat sich ein
+  Pfad oder relevanter Dateizustand geändert, wird der neue Plan angezeigt und
+  der Lauf ohne Löschung beendet.
+- Unmittelbar vor dem Entfernen wird jede Datei über einen geprüften
+  Verzeichnisdeskriptor erneut auf Typ, Eigentümer, Berechtigungen und die
+  Preview-Signatur geprüft.
+- Nur konkret verwaltete Pfade entfernen; keine breiten Globs oder rekursiven
+  Löschungen auf allgemeinen Verzeichnissen wie `~/.ssh` verwenden.
+- Symlinks und unerwartete Dateitypen nicht verfolgen oder löschen. Unerwartet
+  veränderte Dateien erhalten und den Rückbau mit einer Meldung abbrechen oder
+  überspringen.
+- Nur leere Verzeichnisse entfernen, die das Provisioning angelegt hat, zum
+  Beispiel `~/.ssh/config.d`, wenn danach keine Einträge mehr darin liegen.
+- Die Konfiguration bzw. Auswahl des Signers muss nachvollziehbar sein; eine
+  mehrdeutige Auswahl darf niemals automatisch aufgelöst werden.
+- Der permanente Schlüssel wird getrennt behandelt. Ohne ausdrückliche
+  Zustimmung bleibt er erhalten.
+- Der permanente Schlüssel kann von mehreren Signern gemeinsam verwendet
+  werden. Er erscheint nur dann als optionaler Löschkandidat, wenn kein
+  anderer generierter Signer-Config ihn referenziert. Bei Referenz oder
+  unklarer Lage wird er unter `Retain` aufgeführt.
+
+## Vom Rückbau betroffene Artefakte
+
+Die genaue Liste muss mit dem Provisioning-Skript abgeglichen werden. Bisher
+genannte Kandidaten sind:
+
+- vom Provisioning erzeugte Clientkonfiguration unter `~/.sdv_org_cert/`;
+- zugehöriges Server-Root-CA-Zertifikat mit Hostalias im Dateinamen;
+- verwalteter SSH-Config-Eintrag unter `~/.ssh/config.d/`;
+- Zertifikate, die das Provisioning bzw. der Client für den ausgewählten
+  Signer und Principal installiert hat;
+- vom Provisioning angelegte, danach leere Verzeichnisse;
+- optional der permanente private und öffentliche Schlüssel
+  `id_..._perm`.
+
+Bestehende oder manuell angepasste Dateien dürfen nicht allein aufgrund eines
+passenden Namens als Provisioning-Artefakt gelten. Für eine zuverlässige
+Zuordnung wird ein vorhandenes Manifest bzw. State-File bevorzugt. Falls der
+aktuelle Provisioning-State keine ausreichende Herkunftsinformation enthält,
+muss das Provisioning dafür erweitert werden.
+
+## Inventar aus dem aktuellen Provisioning
+
+Das aktuelle Provisioning schreibt ein globales `~/.sdv_org_cert/provisioning-state.json`
+mit Account, Device und Principals. Es zeichnet keine signerspezifischen
+Pfade, ursprünglichen Berechtigungen oder Inhalts-Hashes auf. Darum wird
+dieser State beim signer-spezifischen Rollback zunächst erhalten.
+
+Die signer-spezifischen Pfade lassen sich aus einer generierten Clientconfig
+ableiten und gegen die Provisioning-Namensregeln prüfen:
+
+- `config_signed_by_<signer-id>.toml` unter `~/.sdv_org_cert/`;
+- `root-ca-<cert-service-hostname>.crt` unter `~/.sdv_org_cert/`;
+- `sdv-org-cert-via_<signer-id>.conf` unter `~/.ssh/config.d/`;
+- die exakte `Include ~/.ssh/config.d/<fragment>`-Zeile in `~/.ssh/config`;
+- pro Principal das signer-spezifische `..._via_<signer-id>-cert.pub`.
+
+Die privaten und öffentlichen Principal-Keypaare sowie das `_perm`-Keypaar
+sind nicht signer-spezifisch und können von mehreren Signern gemeinsam
+verwendet werden. Die Vorschau behält Principal-Keypaare. Das `_perm`-Keypaar
+ist nur dann optional, wenn keine andere generierte Config es referenziert.
+Außerdem kann der aktuelle State nicht erkennen,
+ob ein markiertes Configfile oder Root-CA-File nachträglich manuell geändert
+wurde; vor einer Löschung braucht es dafür zusätzliche Prüfungen oder eine
+gezielte Bestätigung.
+
+## Noch mögliche spätere Verbesserung
+
+Ein Provisioning-Manifest könnte festhalten, welche Dateien neu erzeugt oder
+übernommen wurden, und ursprüngliche Berechtigungen protokollieren. Der
+aktuelle State speichert diese Herkunftsinformation nicht. Deshalb bleiben
+gemeinsam genutzte Identitätsschlüssel und der globale State erhalten;
+Verzeichnisberechtigungen werden nicht auf geratene Vorwerte zurückgesetzt.
+
+## Vorgeschlagene Implementierungsreihenfolge
+
+1. [x] Provisioning-Artefakte und vorhandene State-Dateien inventarisieren.
+2. [x] Ein reines Planungsmodul bauen, das eine genaue, prüfbare Liste erzeugt
+   und noch keine Änderungen ausführt.
+3. [x] Plananzeige und Auswahl über `--config` bzw. `--signer` umsetzen.
+4. [x] Unprivilegierte Bestätigung, Warnung und sudo-Autorisierung ergänzen.
+5. [x] Plan nach Autorisierung erneut prüfen und begrenztes Entfernen
+   implementieren; Dateioperationen bleiben beim User.
+6. [x] Separate Bestätigung und Löschung des permanenten Schlüssels ergänzen.
+7. [x] Tests für Mehrdeutigkeit, geänderte Dateien, Symlinks, fremde
+   Eigentümer, leere Verzeichnisse, Abbruch und beide Schlüsselentscheidungen
+   hinzufügen.
+
+## Kommandozeilenaufruf
+
+Das installierte Kommandozeilenwerkzeug soll
+`sdv_org_cert_rollback_provisioning` heißen und über den Package-Entry-Point
+erreichbar sein.
+
+## Implementierungsstil
+
+- Python-Code mit Tabs einrücken.
+- Die Implementierung reichlich mit erklärenden `#`-Kommentaren versehen,
+  besonders bei Sicherheitsprüfungen, dem `sudo`-Übergang und der
+  Behandlung des permanenten Schlüssels.
