@@ -197,7 +197,7 @@ def test_atomic_output_cleanup_and_symlinks(tmp_path, monkeypatch):
     generator.write_script(target, 'x = 1\n', force=True)
     assert not target.is_symlink()
     assert victim.read_text() == 'keep'
-    assert target.stat().st_mode & 0o777 == 0o600
+    assert target.stat().st_mode & 0o777 == 0o644
     def fail_replace(*args, **kwargs):
         raise OSError('simulated publish failure')
     monkeypatch.setattr(os, 'replace', fail_replace)

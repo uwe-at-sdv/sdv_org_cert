@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sdv.org.cert.common.file_access import open_input, publish
 
-import sys, os, argparse, re, stat
+import sys, argparse, re
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
@@ -103,13 +103,10 @@ def write_script(path: Path, script: str, *, force: bool = False) -> None:
 	The temporary file lives in the destination directory (same filesystem).
 	link() fails if any entry already occupies the destination, including a
 	dangling symlink. With --force, replace() replaces the directory entry;
-	it does not follow a destination symlink. Permissions stay private (0600).
+	it does not follow a destination symlink. The public script is readable by all users (0644).
 	"""
 	compile(script, str(path), 'exec')
-	publish(path, script.encode('utf-8'), replace=force, allow_sticky_tmp=True)
-# [U] Set permissions to at least rrr. There is no secret in the provision script.
-# We allow overwriting by owner for option --force.
-	os.chmod(path, stat.S_IWUSR | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+	publish(path, script.encode('utf-8'), mode=0o644, replace=force, allow_sticky_tmp=True)
 
 
 def main(argv: list[str] | None = None) -> int:

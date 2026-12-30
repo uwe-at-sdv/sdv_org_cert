@@ -98,8 +98,9 @@ class certificate_client:
 			allow_interaction=terminal, terminal_only=terminal)
 		print_info(f"Signing request with key {csi_path(self.config.path_to_sign_key)}")
 		try:
-			return await sign_data_async(data, self.config.path_to_sign_key, self.config.namespace,
-				execution_policy=policy)
+			signature: bytes = await sign_data_async(data, self.config.path_to_sign_key,
+				self.config.namespace, execution_policy=policy)
+			return signature
 		except SshSigError as exc:
 			raise error_client(f'Request signing failed: {exc}') from exc
 

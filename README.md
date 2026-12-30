@@ -53,7 +53,7 @@ sdv_org_cert_gen_provisioning_script --config /etc/sdv/org/cert/config.toml --ou
 The optional absolute `provisioning.path_to_provisioning_script` sets the default
 output file. `--output` overrides it (relative CLI paths are allowed); `--output -`
 selects stdout. Without either path, output goes to stdout. Files are published
-atomically with permissions 0600; use `--force` to replace an existing file.
+atomically with permissions 0644; use `--force` to replace an existing file.
 The generator reports the destination on stderr and returns a nonzero exit code
 on failure. The parent directory must already exist. Run the result with Python.
 
