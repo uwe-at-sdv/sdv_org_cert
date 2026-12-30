@@ -545,7 +545,7 @@ class Installation:
 		public = Path(str(path) + '.pub')
 		self.check_unchanged(path)
 		self.check_unchanged(public)
-		purpose = 'authentication' if path.name.endswith('_perm') else 'certificate'
+		purpose = 'authentication' if path.name.endswith('_perm_sdv_org_cert') else 'certificate'
 		print_info(f'Creating a new {purpose} key pair:')
 		print_note(f'*  Private key: {path}')
 		print_note(f'*  Public key:  {public}')
@@ -644,8 +644,8 @@ def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str,
 	if principal not in entry['roles']:
 		raise SetupError(f'Principal {principal!r} is not offered for account {account!r}')
 	# 'perm' is reserved by the established filename scheme for authentication.
-	if principal == 'perm':
-		raise SetupError("Principal 'perm' collides with the authentication key suffix")
+	if principal in ('perm', 'perm_sdv_org_cert'):
+		raise SetupError(f"Principal {principal!r} collides with the authentication key suffix")
 	if state is not None and state['format_version'] == 2:
 		stored_principals = state['principals']
 		if (not isinstance(stored_principals, list)
@@ -689,7 +689,7 @@ def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str,
 		'principals': installed_principals, 'default_principal': default_principal}, sort_keys=True) + '\n'
 	install.file(state_path, content.encode(), replace=True)
 	prefix = f'id_ed25519_{account}_{device}'
-	auth = install.ssh / (prefix + '_perm')
+	auth = install.ssh / (prefix + '_perm_sdv_org_cert')
 	install.key_pair(keygen, auth)
 	for configured in installed_principals:
 		install.key_pair(keygen, install.ssh / (prefix + '_' + configured))

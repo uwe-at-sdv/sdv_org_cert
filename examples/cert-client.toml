@@ -9,7 +9,7 @@ default_principal = "office"
 
 [paths]
 path_to_root_certificate = "~/.sdv_org_cert/root-ca-cert.example.org.crt"
-path_to_sign_key = "~/.ssh/id_ed25519_alice_notebook_perm"
+path_to_sign_key = "~/.ssh/id_ed25519_alice_notebook_perm_sdv_org_cert"
 
 [network]
 cert_service_hostname = "cert.example.org"

@@ -84,7 +84,7 @@ def args(*extra):
 
 
 def auth(home):
-    return home / '.ssh/id_ed25519_alice_notebook_perm'
+    return home / '.ssh/id_ed25519_alice_notebook_perm_sdv_org_cert'
 
 
 def ca_path(home, hostname='cert.example.org'):
@@ -241,7 +241,7 @@ def test_cancelled_key_generation_reports_partial_state_and_can_resume(script, m
     # P5 precreates the SSH config directory as part of the planned layout,
     # but a failed key generation must not publish any keys or SSH config.
     assert list((home / '.ssh/config.d').iterdir()) == []
-    assert not (home / '.ssh/id_ed25519_alice_notebook_perm').exists()
+    assert not (home / '.ssh/id_ed25519_alice_notebook_perm_sdv_org_cert').exists()
     assert not ca_path(home).exists()
     output = capsys.readouterr()
     assert 'Created:' in output.out
@@ -416,7 +416,7 @@ def test_interruption_reports_completed_changes(script, monkeypatch, capsys):
     assert 'interrupted' in result.err
     assert str(home / '.sdv_org_cert/provisioning-state.json') in result.out
     assert list((home / '.ssh/config.d').iterdir()) == []
-    assert not (home / '.ssh/id_ed25519_alice_notebook_perm').exists()
+    assert not (home / '.ssh/id_ed25519_alice_notebook_perm_sdv_org_cert').exists()
 
 
 def test_generated_cli_without_site_packages(script, tmp_path):

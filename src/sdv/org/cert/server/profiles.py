@@ -95,9 +95,9 @@ class profile_config:
 				node_allowed_principals = a.require_list_of_str(node_account, "allowed_principals")
 				for principal in node_allowed_principals:
 					validate_identifier(principal)
-					if principal == "perm":
+					if principal in ('perm', 'perm_sdv_org_cert'):
 						raise error_invalid_profile_config(path_to_toml,
-							f"accounts.{name}.allowed_principals: 'perm' is reserved for authentication keys")
+							f"accounts.{name}.allowed_principals: {principal!r} is reserved for authentication keys")
 				allowed_principals = frozenset(node_allowed_principals)
 				recommended_principal: str | None
 				if "recommended_principal" in node_account:
@@ -139,9 +139,9 @@ class profile_config:
 					raise error_invalid_profile_config(path_to_toml,
 						f"profiles.{name}.allowed_principals must contain at least one principal")
 				for principal in sorted(principals):
-					if principal == "perm":
+					if principal in ('perm', 'perm_sdv_org_cert'):
 						raise error_invalid_profile_config(path_to_toml,
-							f"profiles.{name}.allowed_principals: 'perm' is reserved for authentication keys")
+							f"profiles.{name}.allowed_principals: {principal!r} is reserved for authentication keys")
 					if principal == "*":
 						raise error_invalid_profile_config(path_to_toml,
 							f"profiles.{name}.allowed_principals does not allow wildcards")

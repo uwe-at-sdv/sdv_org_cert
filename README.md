@@ -72,7 +72,7 @@ python3 setup-cert.py --account alice --device notebook
 ```
 
 It prepares `~/.ssh`, `~/.sdv_org_cert`, an Ed25519 authentication key ending in
-`_perm`, a key for the recommended role, and
+`_perm_sdv_org_cert`, a key for the recommended role, and
 `~/.sdv_org_cert/root-ca-<cert-service-hostname>.crt`.
 Each role certificate path also includes `via_<signer-name>_<fp>`,
 where `<fp>` is the first 8 bytes of the SSH user CA SHA-256 fingerprint, written
@@ -95,7 +95,7 @@ incomplete key pairs require manual inspection. Directories use 0700 and newly
 written files 0600. Symlinks, hardlinks, foreign owners and paths writable by
 other users are rejected. A changed TLS trust anchor requires interactive approval.
 
-Send only the indicated `_perm.pub` file to the administrator for registration
+Send only the indicated `_perm_sdv_org_cert.pub` file to the administrator for registration
 in `allowed_signers`. The default instructions use `:AUTH_PUBLIC_KEY:` for this
 exact path. Set the optional server setting `network.cert_service_hostalias` to use a short
 name such as `neoguul` in the signer ID. Otherwise the generator uses
@@ -139,7 +139,7 @@ exist or contacting a server. Paths must be absolute or start with `~/`; the loa
 expands and lexically normalizes them. Different CA/key/certificate fields must
 not resolve to the same lexical path. This does not replace filesystem ownership,
 symlink or key-pair checks when the files are installed or used. Unknown fields,
-unsupported versions, invalid references, reserved principal `perm`, and invalid
+unsupported versions, invalid references, reserved principals `perm` and `perm_sdv_org_cert`, and invalid
 types/ranges are rejected. Loaded data is a local snapshot, not an authorization.
 
 `to_toml()` (also `str(config)`) validates and serializes the contract;

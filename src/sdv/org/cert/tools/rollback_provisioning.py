@@ -309,8 +309,9 @@ def build_plan(config_path: str | None = None, signer: str | None = None) -> rol
 				_add_file_item(items, f'Remove {label} for principal {principal}', target, owner)
 
 	auth_key = Path(cfg.path_to_sign_key)
-	expected_auth = ssh_dir / f'id_ed25519_{cfg.account}_{cfg.device}_perm'
-	if auth_key != expected_auth:
+	auth_prefix = f'id_ed25519_{cfg.account}_{cfg.device}_perm'
+	# Older generated configs identify their original key by its exact path.
+	if auth_key not in (ssh_dir / (auth_prefix + '_sdv_org_cert'), ssh_dir / auth_prefix):
 		raise ValueError(f'Unexpected permanent authentication key path: {auth_key}')
 	# The provisioning state records user/device/principal identity globally, not
 	# signer-specific ownership. Keep it until a future schema can track references.

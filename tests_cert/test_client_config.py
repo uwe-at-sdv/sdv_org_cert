@@ -26,7 +26,7 @@ def test_roundtrip_and_file_contract(data, tmp_path):
     assert cfg.device == 'notebook'
     assert cfg.default_principal == 'office'
     assert cfg.principals['office'].hosts == ('neoguul',)
-    assert cfg.path_to_sign_key == str(tmp_path / '.ssh/id_ed25519_alice_notebook_perm')
+    assert cfg.path_to_sign_key == str(tmp_path / '.ssh/id_ed25519_alice_notebook_perm_sdv_org_cert')
     assert list(tmp_path.iterdir()) == []  # No keys, certs or directories required to load.
     output = tmp_path / 'client.toml'
     cfg.write(str(output))

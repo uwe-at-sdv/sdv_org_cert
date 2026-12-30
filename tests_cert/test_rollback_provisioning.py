@@ -18,7 +18,7 @@ def make_plan(tmp_path: Path, *, optional: bool = True) -> rollback.rollback_pla
 		rollback.rollback_item('Retain shared state', tmp_path / 'provisioning-state.json', 'retain'),
 	]
 	if optional:
-		items.append(rollback.rollback_item('Optional permanent key pair', tmp_path / 'id_perm', 'optional'))
+		items.append(rollback.rollback_item('Optional permanent key pair', tmp_path / 'id_perm_sdv_org_cert', 'optional'))
 	return rollback.rollback_plan(config_path, 'neoguul_0123456789abcdef', 'uwe', 'gilgamesh',
 								  tuple(items), ('No files have been changed.',))
 
@@ -189,7 +189,7 @@ def test_other_config_references(monkeypatch, tmp_path):
 
 
 def test_permanent_key_is_optional_only_without_other_config_reference(monkeypatch, tmp_path):
-	key = tmp_path / 'id_ed25519_uwe_gilgamesh_perm'
+	key = tmp_path / 'id_ed25519_uwe_gilgamesh_perm_sdv_org_cert'
 	key.write_text('private')
 	key.chmod(0o600)
 	public_key = Path(str(key) + '.pub')
