@@ -246,11 +246,11 @@ def test_provisioning_uses_explicit_and_implicit_recommendations(tmp_path):
 
 
 @pytest.mark.parametrize('location', ['account', 'profile'])
-def test_perm_principal_is_reserved(tmp_path, location):
+def test_perm_sdv_org_cert_principal_is_reserved(tmp_path, location):
     from sdv.org.cert.common.exceptions import error_invalid_profile_config
-    accounts = '[accounts.uwe]\nallowed_principals = ["perm"]\n' if location == 'account' else '[accounts]\n'
-    profile = PROFILE.replace('["admin"]', '["perm"]')
-    profile = profile.replace('["admin", "office"]', '["perm"]')
+    accounts = '[accounts.uwe]\nallowed_principals = ["perm_sdv_org_cert"]\n' if location == 'account' else '[accounts]\n'
+    profile = PROFILE.replace('["admin"]', '["perm_sdv_org_cert"]')
+    profile = profile.replace('["admin", "office"]', '["perm_sdv_org_cert"]')
     with pytest.raises(error_invalid_profile_config, match="perm.*reserved for authentication keys"):
         load(tmp_path, accounts=accounts, profile=profile)
 

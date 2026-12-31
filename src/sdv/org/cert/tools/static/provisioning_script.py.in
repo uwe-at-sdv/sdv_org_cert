@@ -643,8 +643,8 @@ def prepare(args: argparse.Namespace, install: Installation) -> tuple[Path, str,
 	principal = identifier(args.principal or entry['recommended_principal'], 'principal')
 	if principal not in entry['roles']:
 		raise SetupError(f'Principal {principal!r} is not offered for account {account!r}')
-	# 'perm' is reserved by the established filename scheme for authentication.
-	if principal in ('perm', 'perm_sdv_org_cert'):
+	# 'perm_sdv_org_cert' is reserved by the established filename scheme for authentication.
+	if principal == 'perm_sdv_org_cert':
 		raise SetupError(f"Principal {principal!r} collides with the authentication key suffix")
 	if state is not None and state['format_version'] == 2:
 		stored_principals = state['principals']

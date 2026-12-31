@@ -139,7 +139,7 @@ exist or contacting a server. Paths must be absolute or start with `~/`; the loa
 expands and lexically normalizes them. Different CA/key/certificate fields must
 not resolve to the same lexical path. This does not replace filesystem ownership,
 symlink or key-pair checks when the files are installed or used. Unknown fields,
-unsupported versions, invalid references, reserved principals `perm` and `perm_sdv_org_cert`, and invalid
+unsupported versions, invalid references, reserved principal `perm_sdv_org_cert`, and invalid
 types/ranges are rejected. Loaded data is a local snapshot, not an authorization.
 
 `to_toml()` (also `str(config)`) validates and serializes the contract;

@@ -138,8 +138,8 @@ def test_each_required_field(data):
 
 
 def test_reserved_role_and_empty_principals(data):
-    data['principals']['perm'] = data['principals'].pop('office')
-    data['identity']['default_principal'] = 'perm'
+    data['principals']['perm_sdv_org_cert'] = data['principals'].pop('office')
+    data['identity']['default_principal'] = 'perm_sdv_org_cert'
     with pytest.raises(error_invalid_client_config, match='reserved'):
         config.from_dict(data)
     data['principals'] = {}

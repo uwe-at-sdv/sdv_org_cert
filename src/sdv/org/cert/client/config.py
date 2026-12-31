@@ -165,7 +165,7 @@ class config:
 		reserve(sign_key, 'paths.path_to_sign_key')
 		for principal, value in a.require_dict(data, 'principals').items():
 			validate_identifier(principal)
-			if principal in ('perm', 'perm_sdv_org_cert'):
+			if principal == 'perm_sdv_org_cert':
 				raise error_invalid_client_config(source, f"Principal {principal!r} is reserved for authentication keys")
 			node = a.require_dict({principal: value}, principal)
 			_known(source, node, {'profile', 'path_to_private_key', 'path_to_public_key',
