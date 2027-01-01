@@ -1,0 +1,28 @@
+[general]
+debug = false
+
+[paths]
+path_to_ssh_keygen			= "/usr/bin/ssh-keygen"
+path_to_ssh_ca				= "/etc/sdv/org/cert/ssh_user_ca"
+path_to_allowed_signers			= "/etc/sdv/org/cert/allowed_signers"
+path_to_server_certificate_chain	= "/opt/sdv_org_cert/cert/x509/server-chain.pem"
+path_to_server_private_key		= "/opt/sdv_org_cert/cert/x509/server-key.pem"
+path_to_trusted_ca_certificate		= "/opt/sdv_org_cert/cert/x509/root-ca.pem"
+path_to_profiles			= "/etc/sdv/org/cert/profiles.toml"
+path_to_hosts				= "/etc/sdv/org/cert/hosts.toml"
+path_to_nonce_cache			= "/var/lib/sdv-org-cert/nonces.sqlite3"
+
+[network]
+host					= "0.0.0.0"
+cert_service_hostname			= "cert.example.org"
+port					= 31820
+max_length_of_request			= 8192
+max_clock_skew_sec			= 30
+
+[cert]
+namespace				= "sdv_ssh"
+
+[provisioning]
+admin_name				= "Alice"
+admin_email				= "admin@example.org"
+path_to_provisioning_script		= "/srv/provisioning/setup-cert.py"

@@ -5,6 +5,10 @@ certificate client and TLS server. Requires Python 3.12+, OpenSSH `ssh-keygen`
 and, for service installation, Linux with systemd. Request payloads are validated with `jsonschema`, installed automatically as a
 Python dependency. Other runtime facilities use the standard library.
 
+A short German guide covers [configuration](doc/source/configuration.rst) and
+[provisioning](doc/source/provisioning.rst), with [example TOML files](doc/examples/).
+To build the guide locally with Sphinx installed, run `make -C doc html`.
+
 ## Install on the server
 
 The client, generator and server use `sdv-sec-util` for checked file access and

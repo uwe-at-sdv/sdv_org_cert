@@ -13,8 +13,10 @@ from sdv.org.cert.tools import rollback_provisioning as rollback
 
 def make_plan(tmp_path: Path, *, optional: bool = True) -> rollback.rollback_plan:
 	config_path = tmp_path / 'config_signed_by_neoguul_0123456789abcdef.toml'
+	config_path.touch(mode=0o600)
 	items = [
-		rollback.rollback_item('Remove generated client config', config_path, 'candidate'),
+		rollback.rollback_item('Remove generated client config', config_path, 'candidate',
+							   signature=rollback._stat_signature(config_path.lstat())),
 		rollback.rollback_item('Retain shared state', tmp_path / 'provisioning-state.json', 'retain'),
 	]
 	if optional:
@@ -108,7 +110,7 @@ def test_permanent_key_gets_its_own_final_confirmation(
 	plan = make_plan(tmp_path)
 	monkeypatch.setattr(rollback, 'build_plan', lambda *_: plan)
 	monkeypatch.setattr(rollback, '_authorize_with_sudo', lambda: None)
-	monkeypatch.setattr(rollback, 'apply_candidates', lambda _: None)
+	monkeypatch.setattr(rollback, 'checked_directory', fake_checked_directory(tmp_path))
 	deleted: list[rollback.rollback_item] = []
 	monkeypatch.setattr(rollback, 'delete_permanent_key', lambda _, item: deleted.append(item))
 	install_tty(monkeypatch, ['y', key_answer])
@@ -202,3 +204,31 @@ def test_permanent_key_is_optional_only_without_other_config_reference(monkeypat
 	item = rollback._permanent_key_item(selected, tmp_path, key, os.geteuid())
 	assert item.status == 'retain'
 	assert 'also referenced by' in item.detail
+
+def test_failed_removal_keeps_config_for_retry(tmp_path, monkeypatch):
+	from dataclasses import replace
+	plan = make_plan(tmp_path, optional=False)
+	cert = tmp_path / 'cert.pub'
+	cert.touch(mode=0o600)
+	item = rollback.rollback_item('Remove certificate', cert, 'candidate',
+								  signature=rollback._stat_signature(cert.lstat()))
+	plan = replace(plan, items=(*plan.items, item))
+	monkeypatch.setattr(rollback, 'build_plan', lambda *_: plan)
+	monkeypatch.setattr(rollback, '_authorize_with_sudo', lambda: None)
+	monkeypatch.setattr(rollback, 'checked_directory', fake_checked_directory(tmp_path))
+	unlink = rollback._unlink_file
+	def fail_on_cert(path, signature):
+		if path == cert:
+			raise PermissionError('simulated failure')
+		unlink(path, signature)
+	monkeypatch.setattr(rollback, '_unlink_file', fail_on_cert)
+	args = ['--config', str(plan.config_path)]
+	install_tty(monkeypatch, ['y'])
+	assert rollback.main(args) == 1
+	assert plan.config_path.exists()
+
+	monkeypatch.setattr(rollback, '_unlink_file', unlink)
+	install_tty(monkeypatch, ['y'])
+	assert rollback.main(args) == 0
+	assert not cert.exists()
+	assert not plan.config_path.exists()

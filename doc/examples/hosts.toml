@@ -1,0 +1,7 @@
+[hosts.west]
+hostname = "west.example.org"
+port = 22
+
+[hosts.east]
+hostname = "east.example.org"
+port = 2222

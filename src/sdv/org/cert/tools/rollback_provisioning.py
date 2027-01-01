@@ -484,7 +484,7 @@ def _remove_empty_directory(item: rollback_item) -> None:
 
 def apply_candidates(plan: rollback_plan) -> None:
 	"""Apply only the regular-file and empty-directory candidates in the plan."""
-	candidates = [item for item in plan.items if item.status == 'candidate']
+	candidates = [item for item in plan.items if item.status == 'candidate' and item.path != plan.config_path]
 	# Remove the Include first so SSH never points at a fragment while it is
 	# being removed. The other entries are removed one by one, without globs.
 	for item in candidates:
@@ -570,6 +570,12 @@ def main(argv: list[str] | None = None) -> int:
 				delete_permanent_key(current, optional)
 			else:
 				print_note('Permanent key pair retained.')
+		# A retry needs this file to rebuild the plan, even if the failure
+		# happened during the final, separately confirmed key removal.
+		for item in current.items:
+			if item.path == current.config_path and item.status == 'candidate':
+				_unlink_file(item.path, _require_file_signature(item))
+				print_note(f'Removed {csi_path(str(item.path))}')
 		print_info('Rollback completed.')
 		return 0
 	except (OSError, ValueError, error_base) as exc:

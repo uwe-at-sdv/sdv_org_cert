@@ -1,0 +1,25 @@
+[accounts.alice]
+allowed_principals = ["admin"]
+
+[accounts.bob]
+allowed_principals = ["bob"]
+
+[profiles.maintenance]
+allowed_accounts = ["alice"]
+allowed_principals = ["admin"]
+allowed_hosts = ["west", "east"]
+max_validity_sec = 3600
+force-command = ""
+
+[profiles.maintenance.extensions]
+permit-pty = true
+
+[profiles.staff]
+allowed_accounts = ["bob"]
+allowed_principals = ["bob"]
+allowed_hosts = ["west"]
+max_validity_sec = 3600
+force-command = ""
+
+[profiles.staff.extensions]
+permit-pty = true
