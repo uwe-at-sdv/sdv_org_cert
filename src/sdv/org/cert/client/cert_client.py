@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from sdv.sec.util.signed_frame import BinaryHeader, HEADER_SIZE, build_frame, signing_bytes
 import os, sys, asyncio, ssl, json, subprocess, dataclasses
 from pathlib import Path
 
 from sdv.org.cert.common.protocol import (
-	binary_header,
+	create_header,
 	request_gen_certificate,
 	response_certificate,
 	build_sdv_cert_id,
@@ -65,31 +66,30 @@ async def main_async() -> None:
 		VALID_SEC
 		)
 	req_bytes = req.to_bytes()
-# Build header with sig_length 0.
-	hdr = binary_header.create("REQ_CERT",0x01000000,len(req_bytes),0)
+# Build header with signature_length 0.
+	hdr = create_header("REQ_CERT",0x01000000,len(req_bytes),0)
 # Build signature and update header.
 	with open("/tmp/data","wb") as fout:
 		fout.write(req_bytes)
 	try:
-		sig_bytes = sign_data(hdr.to_bytes() + req_bytes, str(Path(get_client_config().path_to_sign_key).expanduser()), get_config().namespace)
+		sig_bytes = sign_data(signing_bytes(hdr, req_bytes), str(Path(get_client_config().path_to_sign_key).expanduser()), get_config().namespace)
 	except subprocess.CalledProcessError as e:
 		print(e.stderr.decode())
-	hdr = dataclasses.replace(hdr, sig_length=len(sig_bytes))
-	hdr_bytes = hdr.to_bytes()
+	hdr = dataclasses.replace(hdr, signature_length=len(sig_bytes))
 
 # Send header, request, and signature.
-	writer.write(hdr_bytes + req_bytes + sig_bytes)
+	writer.write(build_frame(hdr, req_bytes, sig_bytes))
 	await writer.drain()
 
 # Receive header
-	hdr_bytes = await reader.readexactly(binary_header.SIZE)
-	hdr = binary_header.from_bytes(hdr_bytes)
-	if hdr.length > get_config().max_length_of_request:
+	hdr_bytes = await reader.readexactly(HEADER_SIZE)
+	hdr = BinaryHeader.from_bytes(hdr_bytes)
+	if hdr.payload_length > get_config().max_length_of_request:
 		print("Fatal: response too long, server dysfunctional.")
 		exit(1)
 	print(hdr)
 # Receive response
-	req_bytes = await reader.readexactly(hdr.length)
+	req_bytes = await reader.readexactly(hdr.payload_length)
 	rsp = response_certificate.from_bytes(req_bytes)
 	print(json.dumps(rsp.to_json_object()))
 

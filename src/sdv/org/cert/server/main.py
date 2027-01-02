@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import sys, asyncio, ssl, json, dataclasses, time
+from sdv.sec.util.signed_frame import BinaryHeader, HEADER_SIZE, build_frame, signing_bytes
+import sys, asyncio, ssl, json, time
 import argparse
 import sqlite3
 from pathlib import Path
 
 from sdv.org.cert.common.protocol import (
 	DEFAULT_NETWORK_TIMEOUT_SEC, DEFAULT_SIGNING_TIMEOUT_SEC,
-	binary_header,
+	create_header,
 	MAX_SIGNATURE_LENGTH,
 	MAX_REQUEST_FRAME_LENGTH,
 	request_gen_certificate,
@@ -69,36 +70,35 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 	rsp: response_certificate | None = None
 	try:
 # Receive header
-		hdr_bytes = await reader.readexactly(binary_header.SIZE)
-		hdr = binary_header.from_bytes(hdr_bytes)
+		hdr_bytes = await reader.readexactly(HEADER_SIZE)
+		hdr = BinaryHeader.from_bytes(hdr_bytes)
 # i. Check magic string
 		if hdr.magic != "REQ_CERT":
 			raise error_bad_magic_string(("REQ_CERT",), hdr.magic)
 # ii. Check version
-		major, minor, patch = hdr.get_version_triple()
+		major, minor, patch = hdr.version_triple()
 		if str(major) not in schema_request_gen_certificate_by_major_version:
 			raise error_version_not_supported(major, minor, patch)
 # Validate ALL lengths before reading either payload or signature.
-		if not 1 <= hdr.length <= get_config().max_length_of_request:
+		if not 1 <= hdr.payload_length <= get_config().max_length_of_request:
 			raise ValueError("Request payload length is outside the permitted range")
-		if not 1 <= hdr.sig_length <= MAX_SIGNATURE_LENGTH:
+		if not 1 <= hdr.signature_length <= MAX_SIGNATURE_LENGTH:
 			raise ValueError("Request signature length is outside the permitted range")
-		if binary_header.SIZE + hdr.length + hdr.sig_length > MAX_REQUEST_FRAME_LENGTH:
+		if HEADER_SIZE + hdr.payload_length + hdr.signature_length > MAX_REQUEST_FRAME_LENGTH:
 			raise ValueError("Request frame exceeds the total byte budget")
-		req_bytes = await reader.readexactly(hdr.length)
+		req_bytes = await reader.readexactly(hdr.payload_length)
 		req = request_gen_certificate.from_bytes(req_bytes, hdr.version)
 		req.validate()
-		sig_bytes = await reader.readexactly(hdr.sig_length)
+		sig_bytes = await reader.readexactly(hdr.signature_length)
 # iii. Check timestamp
 		cache = get_nonce_cache()
 		if not cache.is_timestamp_valid(hdr.timestamp):
 			raise error_timestamp_out_of_bounds(cache.max_clock_skew_sec, time.time(), cache.max_request_age_sec)
 
-# iv. Verify signature for header with sig_length 0.
-		hdr = dataclasses.replace(hdr, sig_length=0)
+# iv. Verify signature for header with signature_length 0.
 		cfg = get_config()
 		ok = await asyncio.to_thread(
-			verify_data, hdr.to_bytes() + req_bytes, sig_bytes, req.account,
+			verify_data, signing_bytes(hdr, req_bytes), sig_bytes, req.account,
 			cfg.path_to_allowed_signers, cfg.namespace,
 			execution_policy=ExecutionPolicy(cfg.path_to_ssh_keygen, timeout_sec=30),
 		)
@@ -118,7 +118,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 			details=""
 			)
 # Build header
-		hdr = binary_header.create("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
+		hdr = create_header("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
 	except Exception as e:
 # Build response
 		rsp = response_certificate(
@@ -128,15 +128,13 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 			details=(f"server.main.handle_client: {str(e.__class__.__name__)}, {str(e)}" if get_config().debug else "undisclosed")
 			)
 # Build header
-		hdr = binary_header.create("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
+		hdr = create_header("RSP_CERT",0x01000000,len(rsp.to_bytes()),0)
 	finally:
 		try:
 # Client might have closed the connection.
 			if rsp is not None and not writer.is_closing():
 # Send header
-				writer.write(hdr.to_bytes())
-# Send response
-				writer.write(rsp.to_bytes())
+				writer.write(build_frame(hdr, rsp.to_bytes(), b""))
 				await writer.drain()
 		except Exception as e:
 # We cannot send any response so just log.

@@ -1,6 +1,7 @@
 """Certificate request API using only explicit client configuration."""
 from __future__ import annotations
 
+from sdv.sec.util.signed_frame import BinaryHeader, HEADER_SIZE, build_frame, signing_bytes
 from sdv.org.cert.common.file_access import open_input
 
 import asyncio
@@ -21,7 +22,7 @@ from sdv.org.cert.common.exceptions import error_base
 from sdv.org.cert.common.protocol import (
 	DEFAULT_NETWORK_TIMEOUT_SEC, DEFAULT_SIGNING_TIMEOUT_SEC,
 	MAX_REQUEST_FRAME_LENGTH, MAX_SIGNATURE_LENGTH,
-	binary_header, decode_json, request_gen_certificate, response_certificate,
+	create_header, decode_json, request_gen_certificate, response_certificate,
 	schema_response_certificate_by_major_version,
 	)
 from sdv.org.cert.common.validation import validate_int
@@ -106,14 +107,14 @@ class certificate_client:
 
 	async def _packet(self, request: request_gen_certificate) -> bytes:
 		payload = request.to_bytes()
-		if binary_header.SIZE + len(payload) + 1 > MAX_REQUEST_FRAME_LENGTH:
+		if HEADER_SIZE + len(payload) + 1 > MAX_REQUEST_FRAME_LENGTH:
 			raise error_client('Request payload exceeds the transport budget')
-		header = binary_header.create('REQ_CERT', PROTOCOL_VERSION, len(payload), 0)
-		# Server verification signs the same header with sig_length set to zero.
-		signature = await self.sign_request(header.to_bytes() + payload)
+		header = create_header('REQ_CERT', PROTOCOL_VERSION, len(payload), 0)
+		# Server verification signs the same header with signature_length set to zero.
+		signature = await self.sign_request(signing_bytes(header, payload))
 		if not 1 <= len(signature) <= MAX_SIGNATURE_LENGTH:
 			raise error_client('Request signature length is outside the permitted range')
-		packet = dataclasses.replace(header, sig_length=len(signature)).to_bytes() + payload + signature
+		packet: bytes = build_frame(dataclasses.replace(header, signature_length=len(signature)), payload, signature)
 		if len(packet) > MAX_REQUEST_FRAME_LENGTH:
 			raise error_client('Request frame exceeds the transport budget')
 		return packet
@@ -139,15 +140,15 @@ class certificate_client:
 				)
 				writer.write(packet)
 				await writer.drain()
-				header = binary_header.from_bytes(await reader.readexactly(binary_header.SIZE))
-				if header.magic != 'RSP_CERT' or header.sig_length != 0:
+				header = BinaryHeader.from_bytes(await reader.readexactly(HEADER_SIZE))
+				if header.magic != 'RSP_CERT' or header.signature_length != 0:
 					raise error_client('Invalid certificate response header')
-				schema = schema_response_certificate_by_major_version.get(str(header.get_version_triple()[0]))
+				schema = schema_response_certificate_by_major_version.get(str(header.version_triple()[0]))
 				if schema is None:
 					raise error_client('Unsupported certificate response version')
-				if not 1 <= header.length <= MAX_RESPONSE_LENGTH:
+				if not 1 <= header.payload_length <= MAX_RESPONSE_LENGTH:
 					raise error_client('Certificate response length is outside the permitted range')
-				payload = decode_json(await reader.readexactly(header.length))
+				payload = decode_json(await reader.readexactly(header.payload_length))
 				try:
 					Draft202012Validator(schema).validate(payload)
 				except ValidationError as exc:

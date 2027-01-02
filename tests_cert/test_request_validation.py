@@ -1,4 +1,5 @@
 """Boundary tests for S5; also run under python -O."""
+from sdv.sec.util.signed_frame import BinaryHeader, HEADER_SIZE
 import asyncio
 import base64
 import dataclasses
@@ -170,25 +171,25 @@ def setup_handler(monkeypatch, limit=8192):
 
 
 @pytest.mark.parametrize('changes', [
-    {'magic': 'BAD'}, {'version': 0}, {'version': 0x02000000},
-    {'length': 0}, {'length': 100001}, {'sig_length': 0},
-    {'sig_length': p.MAX_SIGNATURE_LENGTH + 1},
-    {'length': p.MAX_REQUEST_FRAME_LENGTH, 'sig_length': 1},
+    {'magic': 'BADMAGIC'}, {'version': 0}, {'version': 0x02000000},
+    {'payload_length': 0}, {'payload_length': 100001}, {'signature_length': 0},
+    {'signature_length': p.MAX_SIGNATURE_LENGTH + 1},
+    {'payload_length': p.MAX_REQUEST_FRAME_LENGTH, 'signature_length': 1},
 ])
 def test_invalid_header_rejected_before_body_reads(monkeypatch, changes):
     setup_handler(monkeypatch, 100000)
-    header = dataclasses.replace(p.binary_header.create('REQ_CERT', 0x01000000, 1, 1), **changes)
+    header = dataclasses.replace(p.create_header('REQ_CERT', 0x01000000, 1, 1), **changes)
     class Reader:
         reads = 0
         async def readexactly(self, count):
             self.reads += 1
             assert self.reads == 1, 'body read before all header fields were checked'
-            assert count == p.binary_header.SIZE
+            assert count == HEADER_SIZE
             return header.to_bytes()
     writer = Writer()
     asyncio.run(server.handle_client(Reader(), writer))
     assert writer.closed
-    assert p.response_certificate.from_bytes(bytes(writer.data[p.binary_header.SIZE:])).status == 'ERROR'
+    assert p.response_certificate.from_bytes(bytes(writer.data[HEADER_SIZE:])).status == 'ERROR'
 
 
 @pytest.mark.parametrize('payload', [
@@ -199,7 +200,7 @@ def test_invalid_header_rejected_before_body_reads(monkeypatch, changes):
 ])
 def test_bad_payload_never_reaches_backend(monkeypatch, payload):
     setup_handler(monkeypatch)
-    header = p.binary_header.create('REQ_CERT', 0x01000000, len(payload), 1)
+    header = p.create_header('REQ_CERT', 0x01000000, len(payload), 1)
     writer = Writer()
     async def run():
         reader = asyncio.StreamReader()
@@ -207,24 +208,25 @@ def test_bad_payload_never_reaches_backend(monkeypatch, payload):
         reader.feed_eof()
         await server.handle_client(reader, writer)
     asyncio.run(run())
-    assert p.response_certificate.from_bytes(bytes(writer.data[p.binary_header.SIZE:])).status == 'ERROR'
+    assert p.response_certificate.from_bytes(bytes(writer.data[HEADER_SIZE:])).status == 'ERROR'
 
 
 def test_nonce_wire_roundtrip():
-    header = p.binary_header.create('REQ_CERT', 0x01023456, 20, 10)
+    header = p.create_header('REQ_CERT', 0x01023456, 20, 10)
+    assert header.to_bytes() == struct.pack("<8sIIQ16sI", b"REQ_CERT", 0x01023456, 20, header.timestamp, header.nonce, 10)
     assert len(header.nonce) == 16
-    assert p.binary_header.from_bytes(header.to_bytes()) == header
-    assert header.get_version_triple() == (1, 2, 0x3456)
+    assert BinaryHeader.from_bytes(header.to_bytes()) == header
+    assert header.version_triple() == (1, 2, 0x3456)
 
 
-@pytest.mark.parametrize('length,sig_length,limit', [
+@pytest.mark.parametrize('length,signature_length,limit', [
     (1, 1, 8192), (8192, p.MAX_SIGNATURE_LENGTH, 8192),
-    (p.MAX_REQUEST_FRAME_LENGTH - p.binary_header.SIZE - p.MAX_SIGNATURE_LENGTH,
+    (p.MAX_REQUEST_FRAME_LENGTH - HEADER_SIZE - p.MAX_SIGNATURE_LENGTH,
      p.MAX_SIGNATURE_LENGTH, p.MAX_REQUEST_FRAME_LENGTH),
 ])
-def test_header_boundaries_allow_body_read(monkeypatch, length, sig_length, limit):
+def test_header_boundaries_allow_body_read(monkeypatch, length, signature_length, limit):
     setup_handler(monkeypatch, limit)
-    header = p.binary_header.create('REQ_CERT', 0x01000000, length, sig_length)
+    header = p.create_header('REQ_CERT', 0x01000000, length, signature_length)
     class Reader:
         def __init__(self):
             self.reads = []
@@ -236,7 +238,7 @@ def test_header_boundaries_allow_body_read(monkeypatch, length, sig_length, limi
             raise asyncio.IncompleteReadError(b'', count)
     reader, writer = Reader(), Writer()
     asyncio.run(server.handle_client(reader, writer))
-    assert reader.reads == [p.binary_header.SIZE, length]
+    assert reader.reads == [HEADER_SIZE, length]
 
 
 def test_openssh_rejects_invalid_point_before_ca_signing(tmp_path, monkeypatch):

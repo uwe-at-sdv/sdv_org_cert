@@ -1,3 +1,4 @@
+from sdv.sec.util.signed_frame import BinaryHeader, HEADER_SIZE
 import asyncio
 import dataclasses
 import json
@@ -13,7 +14,7 @@ from jsonschema import ValidationError
 
 from sdv.org.cert.client.client import certificate_client, error_client, MAX_RESPONSE_LENGTH
 from sdv.org.cert.client.config import config
-from sdv.org.cert.common.protocol import binary_header, request_gen_certificate, response_certificate
+from sdv.org.cert.common.protocol import create_header, request_gen_certificate, response_certificate
 
 
 @pytest.fixture(scope='module')
@@ -79,19 +80,19 @@ def test_real_tls_and_request_signature(credentials, tls_case):
         seen = asyncio.get_running_loop().create_future()
         async def handler(reader, writer):
             try:
-                header = binary_header.from_bytes(await reader.readexactly(binary_header.SIZE))
-                payload = await reader.readexactly(header.length)
-                signature = await reader.readexactly(header.sig_length)
+                header = BinaryHeader.from_bytes(await reader.readexactly(HEADER_SIZE))
+                payload = await reader.readexactly(header.payload_length)
+                signature = await reader.readexactly(header.signature_length)
                 req = request_gen_certificate.from_bytes(payload, header.version)
                 signature_file = root / 'request.sig'
                 signature_file.write_bytes(signature)
                 verified = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', str(root / 'allowed_signers'),
                     '-I', req.account, '-n', cfg.namespace, '-s', str(signature_file)],
-                    input=dataclasses.replace(header, sig_length=0).to_bytes() + payload, capture_output=True)
+                    input=dataclasses.replace(header, signature_length=0).to_bytes() + payload, capture_output=True)
                 assert verified.returncode == 0, verified.stderr
                 seen.set_result(req)
                 body = response_certificate(generated_certificate, 'OK', '').to_bytes()
-                writer.write(binary_header.create('RSP_CERT', 0x01000000, len(body), 0).to_bytes() + body)
+                writer.write(create_header('RSP_CERT', 0x01000000, len(body), 0).to_bytes() + body)
                 await writer.drain()
             except Exception as exc:
                 if not seen.done():
@@ -129,15 +130,15 @@ def test_bad_responses_close_transport(credentials, monkeypatch, case):
         return b'test packet'
     monkeypatch.setattr(client, '_packet', packet)
     body = response_certificate('certificate', 'OK', '').to_bytes()
-    header = binary_header.create('RSP_CERT', 0x01000000, len(body), 0)
+    header = create_header('RSP_CERT', 0x01000000, len(body), 0)
     if case == 'magic':
         header = dataclasses.replace(header, magic='REQ_CERT')
     elif case == 'version':
         header = dataclasses.replace(header, version=0x02000000)
     elif case == 'signature':
-        header = dataclasses.replace(header, sig_length=1)
+        header = dataclasses.replace(header, signature_length=1)
     elif case == 'length':
-        header = dataclasses.replace(header, length=MAX_RESPONSE_LENGTH + 1)
+        header = dataclasses.replace(header, payload_length=MAX_RESPONSE_LENGTH + 1)
     elif case == 'json':
         body = b'{"status":"OK","status":"ERROR"}'
     elif case == 'schema':
@@ -145,7 +146,7 @@ def test_bad_responses_close_transport(credentials, monkeypatch, case):
     elif case == 'rejected':
         body = response_certificate('', 'ERROR', 'denied').to_bytes()
     if case in ('json', 'schema', 'rejected'):
-        header = dataclasses.replace(header, length=len(body))
+        header = dataclasses.replace(header, payload_length=len(body))
     reads = []
     class Reader:
         async def readexactly(self, size):
@@ -176,7 +177,7 @@ def test_bad_responses_close_transport(credentials, monkeypatch, case):
         asyncio.run(client.request_certificate())
     assert writer.closed
     if case in ('magic', 'version', 'signature', 'length'):
-        assert reads == [binary_header.SIZE]
+        assert reads == [HEADER_SIZE]
 
 
 def test_fetch_allows_interactive_delay(credentials, monkeypatch):

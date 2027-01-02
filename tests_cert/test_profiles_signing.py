@@ -1,3 +1,4 @@
+from sdv.sec.util.signed_frame import HEADER_SIZE
 import asyncio
 import dataclasses
 import json
@@ -16,7 +17,7 @@ from sdv.org.cert.common.exceptions import (
 	error_unknown_extension_in_config,
 	error_unknown_node_in_config,
 )
-from sdv.org.cert.common.protocol import binary_header, request_gen_certificate, response_certificate
+from sdv.org.cert.common.protocol import create_header, request_gen_certificate, response_certificate
 from sdv.org.cert.server import profiles, sign
 from sdv.org.cert.server import main as server
 from sdv.sec.util.nonce import NonceStore
@@ -157,9 +158,9 @@ def test_request_signature_must_authenticate_account(tmp_path, monkeypatch, ssh_
 	assert "signer" not in req.to_json_object()
 	assert request_gen_certificate.from_bytes(req.to_bytes()) == req
 	payload = req.to_bytes()
-	header = binary_header.create("REQ_CERT", 0x01000000, len(payload), 0)
+	header = create_header("REQ_CERT", 0x01000000, len(payload), 0)
 	signature = sign.sign_data(header.to_bytes() + payload, str(user_key), config.namespace)
-	packet = dataclasses.replace(header, sig_length=len(signature)).to_bytes() + payload + signature
+	packet = dataclasses.replace(header, signature_length=len(signature)).to_bytes() + payload + signature
 
 	class Writer:
 		def __init__(self):
@@ -187,7 +188,7 @@ def test_request_signature_must_authenticate_account(tmp_path, monkeypatch, ssh_
 		asyncio.run(run())
 	finally:
 		cache.close()
-	response = response_certificate.from_bytes(bytes(writer.data[binary_header.SIZE:]))
+	response = response_certificate.from_bytes(bytes(writer.data[HEADER_SIZE:]))
 	assert response.status == expected_status
 	assert signed_accounts == ([account] if expected_status == "OK" else [])
 	assert writer.closed

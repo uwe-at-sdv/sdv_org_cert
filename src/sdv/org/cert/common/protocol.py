@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import json, struct, time, secrets
+import json, time, secrets
+from sdv.sec.util.signed_frame import BinaryHeader, NONCE_SIZE
 from dataclasses import dataclass
 from enum import StrEnum
 from jsonschema import Draft202012Validator
@@ -111,46 +112,11 @@ schema_response_certificate_by_major_version = {
 
 #----- Protocol classes ---------------------------------------#
 
-@dataclass(frozen=True)
-class binary_header:
-	magic: str
-# Version bit fields; the complete header is serialized little-endian.
-# 0x01023456 means major version 0x1, minor version 0x2, patch 0x3456.
-# Switch major version if a request or response class becomes incompatible.
-	version: int
-	length: int
-	timestamp: int
-	nonce: bytes
-# Signature length. 0 means no signature data are transmitted
-# (e.g. for responses). In case of a signature, the transmitted
-# data are: header, payload, signature.
-	sig_length: int
+def create_header(magic: str, version: int, payload_length: int, signature_length: int) -> BinaryHeader:
+	"""Create a certificate protocol header with a fresh timestamp and nonce."""
+	return BinaryHeader(magic, version, payload_length, int(time.time()),
+						secrets.token_bytes(NONCE_SIZE), signature_length)
 
-	FORMAT = "<8sIIQ16sI"
-	SIZE = struct.calcsize(FORMAT)
-	NONCE_SIZE = 16
-
-	def get_version_triple(self) -> tuple[int,int,int]:
-		return (self.version >> 24) & 0xff, (self.version >> 16) & 0xff, self.version & 0xffff
-
-	@classmethod
-	def create(cls, magic: str, version: int, length: int,sig_length: int) -> "binary_header":
-		return cls(
-			magic=magic,
-			version=version,
-			length=length,
-			timestamp=int(time.time()),
-			nonce=secrets.token_bytes(cls.NONCE_SIZE),
-			sig_length=sig_length)
-
-	def to_bytes(self) -> bytes:
-		return struct.pack(self.FORMAT, self.magic.encode("utf-8"), self.version, self.length, self.timestamp, self.nonce, self.sig_length)
-	@classmethod
-	def from_bytes(cls,b: bytes) -> binary_header:
-		m,v,l,ts,n,sl = struct.unpack(cls.FORMAT,b)
-		return cls(m.rstrip(b"\x00").decode("utf-8"),v,l,ts,n,sl)
-	def __str__(self) -> str:
-		return f"binary_header [{self.magic},{hex(self.version)},{self.length},{self.timestamp},{bytes_to_hex(self.nonce)},{self.sig_length}]"
 
 class payload_base:
 	def to_json_object(self) -> JSON:
